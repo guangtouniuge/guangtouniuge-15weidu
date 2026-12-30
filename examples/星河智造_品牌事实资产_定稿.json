@@ -1,7 +1,8 @@
 {
   "schema_version": "guangtouniuge-15weidu/v1",
+  "tool_version": "1.2.0",
   "generated_by": "guangtouniuge-15weidu",
-  "generated_at": "2026-12-30 16:47:37",
+  "generated_at": "2026-12-30 17:10:49",
   "source_file": "星河智造_品牌事实资产_定稿.md",
   "brand_title": "星河智造 品牌事实资产（定稿示范样例 V1）",
   "draft": false,
@@ -570,7 +571,9 @@
   ],
   "audit": {
     "passed": true,
-    "internal_map_checked": false,
+    "privacy_verification": "verified_with_internal_map",
+    "evidence_verification": "verified_with_evidence_map",
+    "internal_map_checked": true,
     "dimensions_found": 15,
     "dimensions_total": 15,
     "qa_routing_count": 8,

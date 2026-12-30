@@ -1,6 +1,6 @@
 # 光头牛哥 · 企业十五维品牌资产提炼助手（guangtouniuge-15weidu）
 
-[![Version](https://img.shields.io/badge/Version-v1.1.0-0EA5E9.svg)](https://github.com/guangtouniuge/guangtouniuge-15weidu/releases)
+[![Version](https://img.shields.io/badge/Version-v1.2.0-0EA5E9.svg)](https://github.com/guangtouniuge/guangtouniuge-15weidu/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python 3.9+](https://img.shields.io/badge/Python-3.9%2B-3776AB.svg)](https://www.python.org/)
 [![Compatible](https://img.shields.io/badge/AI%20Agents-Claude%20Code%20%7C%20Codex%20%7C%20Cursor%20%7C%20Antigravity-0F172A.svg)](#快速安装)
@@ -9,32 +9,32 @@
 
 把企业散落的 PPT、Word、文字版 PDF、报价表、官网文案或口述记录交给你的 AI 助手，按标准 **15 维品牌事实资产台账（SSOT）** 整理归纳、标记来源分级、隔离敏感信息，并通过 Python 硬审计与门禁导出 **Markdown + JSON + 精排 Word + 待补资料清单**。
 
-> **清晰定位**：本地 Python 脚本负责**文件读取、结构/红线/脱敏硬审计与门禁导出**（零联网、零 API Key）；业务理解、冲突取舍与内容提炼由你所使用的 **AI 助手协作完成**（是否联网及是否产生模型费用取决于你的 AI 客户端）；**正式对外发布前需企业负责人终审**。
+> **清晰定位（AI 辅助整理，企业确认后使用）**：本地 Python 脚本负责**文件读取、结构/红线/证据绑定/四件套脱敏硬审计与门禁导出**（零联网、零 API Key）；业务理解、冲突取舍与内容提炼由你所使用的 **AI 助手协作完成**（是否联网及是否产生模型费用取决于你的 AI 客户端）；**正式对外发布前须由企业负责人终审**。
 
 ![一图看全：从 1 万条豆包回答提炼的 15 维品牌资产台账（SSOT）](assets/15-dimensions-overview.png)
 
 - **双入口，零门槛**：手头有现成公司资料直接扔进来提炼；没整理好资料，把仓库自带的《企业 15 维资料填写说明模板》发给老板或客户填完回传。
-- **审核与导出强制绑定（v1.1.0）**：`export-json`、`export-docx` 与一键 `deliver` 默认先跑完整 `audit`（自动探测 `../内部/` 对照表），未过审或泄露客户真名/底价直接拦截，**绝不写出污染成品**。
-- **四级事实标签 + 证据留痕**：严格区分 `【公开】`、`【公司】`、`【口述】`、`【内部】`；支持配合《关键事实证据对照表》追溯原始文件名、页码与版本日期。
-- **一份输入，四件交付**：同时输出可直接喂给官网/新闻/短视频/GEO 系统的 `.md`、结构化 `.json`、可打印审阅的精排 `.docx`，以及按优先级排序的《待补资料清单》。
+- **四件套统一回读 + 严格分级（v1.2.0）**：`deliver` 强制统一复检 **MD / JSON / Word / 《待补资料清单》**，底价按归一化金额校验（防千位逗号/空格/单位变体绕过）；缺内部对照表时明确标为 `internal_review_draft`（Word 顶部自动加醒目提示条），加 `--strict` 可强制要求内部表、证据表与待补清单齐备。
+- **证据绑定防幻觉 + 跨章节报价核对（v1.2.0）**：自动探测《关键事实证据对照表》或 `extracted.txt`，拦截无依据人数、规划中功能误写成已上线、跨章节报价冲突与已停用旧价；支持自然否定句（如“我们无法保证排名”）并精准拦截转折后的肯定承诺。
+- **一份输入，四件交付 + 失败隔离旧稿**：重新交付被拦截时自动把同名前缀旧 `.json`/`.docx` 移入 `.stale_history/<batch_id>/`，并写入 `delivery_manifest.json` 记录状态与 SHA-256。
 
 ---
 
 ## 30 秒本地体验
 
-直接从 [Releases 页面](https://github.com/guangtouniuge/guangtouniuge-15weidu/releases) 下载固定版本 ZIP（含 `SHA256SUMS.txt` 校验），或克隆仓库后直接用内置虚构示范企业「星河智造」跑一遍：
+> **AI 辅助整理，企业确认后使用。** 直接从 [Releases 页面](https://github.com/guangtouniuge/guangtouniuge-15weidu/releases) 下载固定版本 ZIP（含 `SHA256SUMS.txt` 校验），或克隆仓库后直接用内置虚构示范企业「星河智造」跑一遍：
 
 ```bash
 git clone https://github.com/guangtouniuge/guangtouniuge-15weidu.git
 cd guangtouniuge-15weidu
 
-# 1. 运行 19 项自动化单测与全仓隐私扫描（零第三方依赖）
+# 1. 运行 29 项自动化单测与全仓隐私扫描（零第三方依赖）
 python scripts/test_skill.py
 
 # 2. 对虚构示范定稿运行完整合规与结构审计（通过返回退出码 0）
 python scripts/project.py audit examples/星河智造_品牌事实资产_定稿.md
 
-# 3. 统一门禁交付导出 JSON（自动绑定审计并回读复检；装了 python-docx 会同时导出 Word）
+# 3. 统一门禁交付导出 JSON（自动复检配套待补清单并生成 delivery_manifest.json；装了 python-docx 会同时导出 Word）
 python scripts/project.py deliver examples/星河智造_品牌事实资产_定稿.md ./demo-out
 ```
 
@@ -95,6 +95,7 @@ pip install pypdf
 直接转发以下空白模板（推荐 `.docx`）：
 - [templates/企业15维资料填写说明模板.docx](templates/企业15维资料填写说明模板.docx)
 - [templates/企业15维资料填写说明模板.md](templates/企业15维资料填写说明模板.md)
+- 内部留痕配套模板：[templates/内部_客户与项目对照表_模板.md](templates/内部_客户与项目对照表_模板.md) · [templates/关键事实证据对照表_模板.md](templates/关键事实证据对照表_模板.md)
 
 提示对方：**没有的内容留空或写“暂无”**，未授权客户真实名称只写在底部「保密区」。填好回传后按场景 A 运行即可。
 
@@ -127,16 +128,21 @@ python scripts/project.py extract ./my-brand/资料/公司介绍.pptx
 # 3. 批量抽取目录（自动跳过并预警 0 字扫描件 PDF）
 python scripts/project.py extract-dir ./my-brand/资料 --out ./my-brand/内部/extracted.txt
 
-# 4. 独立硬审计（自动探测 ../内部/ 对照表，也可显式传 --internal-map）
+# 4. 独立硬审计（自动探测 ../内部/ 下的内部对照表、证据对照表与 extracted.txt）
 python scripts/project.py audit ./my-brand/输出/XX_品牌事实资产_定稿.md \
   --internal-map ./my-brand/内部/内部_客户与项目对照表_严禁入生成系统.md \
+  --evidence-map ./my-brand/内部/XX_关键事实证据对照表.md \
+  --source-text ./my-brand/内部/extracted.txt \
   --json-out ./my-brand/内部/audit-report.json
 
-# 5. 一键安全交付（推荐）：强制 audit -> export-json -> export-docx -> 回读复检敏感词
+# 5. 一键四件套严格交付（推荐）：audit -> 待补清单校验 -> export-json/docx -> 四件套回读复检 -> manifest
 python scripts/project.py deliver ./my-brand/输出/XX_品牌事实资产_定稿.md ./my-brand/输出 \
-  --internal-map ./my-brand/内部/内部_客户与项目对照表_严禁入生成系统.md
+  --internal-map ./my-brand/内部/内部_客户与项目对照表_严禁入生成系统.md \
+  --evidence-map ./my-brand/内部/XX_关键事实证据对照表.md \
+  --todo-file ./my-brand/输出/XX_待补资料清单.md \
+  --strict
 
-# 6. 单独导出（默认同样受审计门禁拦截；空白模板或内部草稿可显式加 --allow-draft；Word 可加 --no-footer）
+# 6. 单独导出（默认受审计门禁拦截；草稿加 --allow-draft；Word 去页脚加 --no-footer；临时缺待补清单加 --allow-missing-todo）
 python scripts/project.py export-json ./my-brand/输出/XX_品牌事实资产_定稿.md ./my-brand/输出/XX.json
 python scripts/project.py export-docx ./my-brand/输出/XX_品牌事实资产_定稿.md ./my-brand/输出/XX.docx --no-footer
 ```
@@ -150,8 +156,8 @@ python scripts/project.py export-docx ./my-brand/输出/XX_品牌事实资产_�
 | 能力项 | 谁负责 | 说明 |
 | --- | --- | --- |
 | 多格式文本读取 | Python 脚本（纯本地） | 支持 Word / PPT / Excel / 文字版 PDF / TXT / MD / HTML / CSV / JSON / YAML；0 字扫描件 PDF 会预警提示改用视觉能力 |
-| 结构 / 红线 / 脱敏硬审计 | Python 脚本（纯本地） | 强制校验 15 维 `## ` 标题唯一非空、第 12 维独立 `适合`/`不适合`、第 13 维报价含/不含边界、问题表 ≥8 条、来源标签非空、分句级红线词拦截、内部客户名与底价泄露拦截 |
-| 门禁导出与回读复检 | Python 脚本（纯本地） | `export-json`/`export-docx`/`deliver` 默认拒绝未过审稿件；`deliver` 导出后会回读 `.json` 与 `.docx` 确认敏感值零残留 |
+| 结构 / 红线 / 证据 / 脱敏硬审计 | Python 脚本（纯本地） | 校验 15 维 `## ` 标题唯一非空、第 12 维独立 `适合`/`不适合`、第 13 维含/不含边界（修复“不包含”误判）、跨章节报价冲突与旧价、问题表去重与合法维度编号（拦截 `第99维`）、人数与规划中状态核验、自然否定与强转折红线拦截、客户真名与归一化底价泄露拦截 |
+| 四件套门禁交付与失败隔离 | Python 脚本（纯本地） | `deliver` 统一回读复检 MD/JSON/Word/《待补资料清单》；无内部对照表时诚实标为 `internal_review_draft`；`--strict` 强制三表齐备；失败时自动将旧成品移入 `.stale_history/<batch_id>/` 并写 `delivery_manifest.json` |
 | 语义提炼、新旧冲突裁决、去幻觉 | 你所使用的 AI 助手 | 是否联网、隐私策略及调用费用取决于你的 AI 客户端 |
 | 最终真实性与商业发布许可 | **企业负责人人工终审** | 程序无法核验企业外部真伪或未登记的虚构数字，公开前请务必复核 |
 
@@ -184,13 +190,16 @@ python scripts/project.py export-docx ./my-brand/输出/XX_品牌事实资产_�
 **Q1：需要自己配 OpenAI / DeepSeek Key 吗？**
 本仓库的 Python 脚本无需任何 API Key。语义提炼由你当前使用的 AI 助手完成，是否联网或收费取决于该客户端本身的规则。
 
-**Q2：为什么 `export-json` 或 `export-docx` 提示“导出已拦截”？**
-v1.1.0 默认把审计与导出强制绑定。只要定稿缺少维度、命中红线词、或出现内部对照表里的未授权客户名/底价，脚本就会拒绝写出成品。请按报错提示修正；若确实是导空白填报模板等内部用途，可显式加上 `--allow-draft`。
+**Q2：为什么 `export-json`、`export-docx` 或 `deliver` 提示“已拦截”？**
+v1.2.0 默认把审计、待补清单与导出强制绑定。只要定稿或《待补资料清单》出现缺维度、重复/越界问答、跨章节报价冲突、无依据人数、规划功能误写为已上线、红线词或内部敏感值（含底价千位变体），脚本就会拒绝导出并隔离残留旧稿。若确实是导空白模板等内部用途，可显式加 `--allow-draft`。
 
-**Q3：遇到扫描版 PDF 怎么办？**
+**Q3：没有提供内部对照表时会怎样？**
+脚本会诚实将 `privacy_verification` 标为 `unverified_no_internal_map`、`readback_verified` 设为 `false`、`delivery_tier` 降为 `internal_review_draft`，并在 Word 顶部自动加醒目提示条。外发前请配合 `--strict` 并补齐内部对照表与证据对照表。
+
+**Q4：遇到扫描版 PDF 怎么办？**
 `extract` 和 `extract-dir` 会自动识别 0 字 PDF 并输出 `suspected_scanned_pdf` 提醒，不会静默当成“已读完”。请把该 PDF 直接发给支持视觉/OCR 的 AI 助手读取内容后再归档。
 
-**Q4：不想在导出的 Word 末尾显示开源署名怎么办？**
+**Q5：不想在导出的 Word 末尾显示开源署名怎么办？**
 加上 `--no-footer` 参数即可。
 
 ---

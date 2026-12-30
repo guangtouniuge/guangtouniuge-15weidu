@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-guangtouniuge-15weidu 自动化单测与通用隐私扫描（零私有硬编码字面量，全仓含自身与 .docx 均纳入扫描）
+guangtouniuge-15weidu v1.2.0 自动化单测与通用隐私扫描（29 项全覆盖，零私有硬编码字面量）
 运行：
   python scripts/test_skill.py
   python scripts/test_skill.py --private-blocklist <外部未提交词表.txt>
@@ -22,6 +22,7 @@ from xml.etree import ElementTree as ET
 ROOT = Path(__file__).resolve().parent.parent
 PROJECT_PY = ROOT / "scripts" / "project.py"
 SAMPLE_MD = ROOT / "examples" / "星河智造_品牌事实资产_定稿.md"
+SAMPLE_TODO = ROOT / "examples" / "星河智造_待补资料清单.md"
 
 
 def run_cli(*args: str) -> subprocess.CompletedProcess:
@@ -61,6 +62,7 @@ def make_min_xlsx(path: Path, value: str) -> None:
 
 def test_workflow_and_anomalies() -> None:
     sample_text = SAMPLE_MD.read_text(encoding="utf-8")
+    sample_todo_text = SAMPLE_TODO.read_text(encoding="utf-8")
 
     with tempfile.TemporaryDirectory(prefix="gtn15-test-") as td:
         base = Path(td)
@@ -71,8 +73,8 @@ def test_workflow_and_anomalies() -> None:
         assert r.returncode == 0, f"init failed: {r.stderr}"
         assert (ws / "资料").is_dir() and (ws / "内部").is_dir() and (ws / "输出").is_dir()
         meta = json.loads((ws / "内部" / "project.json").read_text(encoding="utf-8"))
-        assert meta["workflow"] == "guangtouniuge-15weidu"
-        print("PASS  1. init")
+        assert meta["workflow"] == "guangtouniuge-15weidu" and meta["version"] == "1.2.0"
+        print("PASS  1. init (v1.2.0)")
 
         # 2. extract (.docx / .xlsx / .md)
         docx_in = ws / "资料" / "介绍.docx"
@@ -105,14 +107,14 @@ def test_workflow_and_anomalies() -> None:
         assert run_cli("audit", str(bad_dim)).returncode == 1
         print("PASS  5. audit blocks missing dimension")
 
-        # 6. H3 heading rejected (prevent audit=pass & export-json=0 dims)
+        # 6. H3 heading rejected
         bad_h3 = base / "bad-h3.md"
         bad_h3.write_text(sample_text.replace("## 一、企业背景", "### 一、企业背景"), encoding="utf-8")
         r_h3 = run_cli("audit", str(bad_h3))
         assert r_h3.returncode == 1 and "二级标题" in r_h3.stdout
         print("PASS  6. audit blocks H3 dimension heading")
 
-        # 7. duplicate dim rejected (prevent export-json=16 dims)
+        # 7. duplicate dim rejected
         bad_dup = base / "bad-dup.md"
         bad_dup.write_text(
             sample_text.replace("## 七、产品与服务", "## 六、行业影响力\n重复测试\n\n## 七、产品与服务"),
@@ -184,7 +186,7 @@ def test_workflow_and_anomalies() -> None:
         assert r_tags.returncode == 1 and "来源分级标签" in r_tags.stdout
         print("PASS 12. audit blocks document with zero source tags")
 
-        # 13. same line negation + affirmative promise caught; pure negation allowed (no false positive!)
+        # 13. same line negation + affirmative promise caught; pure negation allowed
         bad_mixed = base / "bad-mixed.md"
         bad_mixed.write_text(
             sample_text.replace(
@@ -216,6 +218,15 @@ def test_workflow_and_anomalies() -> None:
             "| C01 | 虚拟保密测试甲方有限公司 | 某华东制造企业 | 制造 | 3200元 |\n",
             encoding="utf-8",
         )
+        evmap = ws / "内部" / "星河智造_关键事实证据对照表.md"
+        evmap.write_text(
+            "| 事实类别 | 关键事实/原说法 | 核验状态 | 原始文件与位置 | 版本日期 | 裁决结论 |\n"
+            "| --- | --- | --- | --- | --- | --- |\n"
+            "| 团队规模 | 全职员工 32 人 | 已核实 | 社保汇总表.xlsx / Sheet1 | 2026-12-01 | 采信 |\n"
+            "| 报价口径 | 基础包 3600 元 | 已停用 | 旧报价表.pdf / P2 | 2025-05-01 | 已作废 |\n"
+            "| 功能状态 | 智能排班看板 | 规划中 | 路线图.pptx / Slide 8 | 2026-12-10 | 尚未上线 |\n",
+            encoding="utf-8",
+        )
         bad_out_md = ws / "输出" / "泄露测试_定稿.md"
         bad_out_md.write_text(
             sample_text.replace(
@@ -224,36 +235,53 @@ def test_workflow_and_anomalies() -> None:
             ),
             encoding="utf-8",
         )
-        r_leak = run_cli("audit", str(bad_out_md))  # auto-discovers ../内部/对照表!
+        r_leak = run_cli("audit", str(bad_out_md))
         assert r_leak.returncode == 1
         assert "虚拟保密测试甲方有限公司" in r_leak.stdout
         assert "3200元" in r_leak.stdout
         assert "【内部】" in r_leak.stdout
+        print("PASS 14. auto internal-map catches name & bottom-price leak")
 
-        # 15. gated export-json & export-docx refuse failed doc (and leave NO output file!)
+        # 15. gated export-json & export-docx refuse failed doc
         blocked_json = ws / "输出" / "blocked.json"
         blocked_docx = ws / "输出" / "blocked.docx"
         rj = run_cli("export-json", str(bad_out_md), str(blocked_json))
         assert rj.returncode == 1 and not blocked_json.exists()
         rd = run_cli("export-docx", str(bad_out_md), str(blocked_docx))
         assert rd.returncode == 1 and not blocked_docx.exists()
-        print("PASS 14-15. auto internal-map catches name/price leak & blocks gated exports")
+        print("PASS 15. gated export-json & export-docx block failed docs")
 
-        # 16. deliver end-to-end (clean doc + internal map + readback verification)
+        # 16. deliver end-to-end --strict (clean 4-file + evidence map + readback + manifest)
         clean_md = ws / "输出" / "星河智造_品牌事实资产_定稿.md"
+        clean_todo = ws / "输出" / "星河智造_待补资料清单.md"
         clean_md.write_text(sample_text, encoding="utf-8")
+        clean_todo.write_text(sample_todo_text, encoding="utf-8")
         deliv_dir = base / "delivered"
-        dv = run_cli("deliver", str(clean_md), str(deliv_dir), "--internal-map", str(imap))
-        assert dv.returncode == 0, f"deliver failed: {dv.stdout} {dv.stderr}"
+        dv = run_cli(
+            "deliver",
+            str(clean_md),
+            str(deliv_dir),
+            "--internal-map",
+            str(imap),
+            "--evidence-map",
+            str(evmap),
+            "--todo-file",
+            str(clean_todo),
+            "--strict",
+        )
+        assert dv.returncode == 0, f"deliver --strict failed: {dv.stdout} {dv.stderr}"
         dv_j = json.loads(dv.stdout)
         assert dv_j["passed"] is True and dv_j["readback_verified"] is True
+        assert dv_j["delivery_tier"] == "ready_for_owner_signoff"
+        assert dv_j["external_release_ready"] is True
         j_out = deliv_dir / f"{clean_md.stem}.json"
-        assert j_out.exists()
-        jp = json.loads(j_out.read_text(encoding="utf-8"))
-        assert jp["dimensions_count"] == 15 and jp["audit"]["passed"] is True and jp["audit"]["internal_map_checked"] is True
-        print("PASS 16. deliver end-to-end + readback verification")
+        m_out = deliv_dir / "delivery_manifest.json"
+        assert j_out.exists() and m_out.exists() and (deliv_dir / clean_todo.name).exists()
+        manifest = json.loads(m_out.read_text(encoding="utf-8"))
+        assert manifest["status"] == "succeeded" and len(manifest["artifacts"]) >= 3
+        print("PASS 16. deliver --strict end-to-end + 4-file readback + manifest")
 
-        # 17. export-docx default footer vs --no-footer (if python-docx installed)
+        # 17. export-docx default footer vs --no-footer
         try:
             import docx  # type: ignore
 
@@ -271,18 +299,263 @@ def test_workflow_and_anomalies() -> None:
         except ImportError:
             print("SKIP 17. export-docx (python-docx not installed)")
 
-        # 18. dim 13 duplicate tier price conflict warning
-        warn_d13 = base / "warn-d13.md"
-        warn_d13.write_text(
+        # 18. dim 13 same-table duplicate tier price conflict HARD BLOCKED in v1.2.0
+        bad_dup_price = base / "bad-dup-price.md"
+        bad_dup_price.write_text(
             sample_text.replace(
                 "| 产线非标改造与整线集成 | 按图纸与节拍一企一议（25 万元起） | 含机械接口设计、PLC 联调与培训；以《技术协议》作为验收准绳 |",
                 "| 标准紧凑型视觉分选机 | 12 万元 / 台 | 含标准套件；不含定制MES |\n| 产线非标改造与整线集成 | 按图纸与节拍一企一议（25 万元起） | 含机械接口设计、PLC 联调与培训；以《技术协议》作为验收准绳 |",
             ),
             encoding="utf-8",
         )
-        rw = run_cli("audit", str(warn_d13))
-        assert rw.returncode == 0 and "冲突" in rw.stdout
-        print("PASS 18. dim 13 duplicate tier conflicting price emits warning")
+        rw = run_cli("audit", str(bad_dup_price))
+        assert rw.returncode == 1 and "报价冲突" in rw.stdout, rw.stdout
+        print("PASS 18. dim 13 duplicate tier conflicting price hard blocked")
+
+        # 19. source-text (extracted.txt) checks unbacked headcount & unreleased feature without evidence map
+        src_txt = base / "src-extracted.txt"
+        src_txt.write_text("公司现有全职员工 25 人。其中“AI自动质检模块”处于规划中，预计明年上线。\n", encoding="utf-8")
+        bad_src_hc = base / "bad-src-hc.md"
+        bad_src_hc.write_text(
+            sample_text.replace("## 二、规模与资源", "## 二、规模与资源\n全职员工 199 人。【公开】\n"),
+            encoding="utf-8",
+        )
+        rshc = run_cli("audit", str(bad_src_hc), "--source-text", str(src_txt))
+        assert rshc.returncode == 1 and "原始合并材料" in rshc.stdout, rshc.stdout
+
+        bad_src_live = base / "bad-src-live.md"
+        bad_src_live.write_text(
+            sample_text.replace("## 五、技术研发", "## 五、技术研发\nAI自动质检模块现已开通运行。【公司】\n"),
+            encoding="utf-8",
+        )
+        rslv = run_cli("audit", str(bad_src_live), "--source-text", str(src_txt))
+        assert rslv.returncode == 1 and "AI自动质检模块" in rslv.stdout, rslv.stdout
+        print("PASS 19. source-text cross-checks unbacked headcount & unreleased feature")
+
+        # 20. natural negation ("我们无法保证排名" / "不能保证首页") allowed; contrast ("无法保证排名，但保证首页") blocked
+        ok_nat_neg = base / "ok-nat-neg.md"
+        ok_nat_neg.write_text(
+            sample_text.replace(
+                "## 二、规模与资源",
+                "我们无法保证排名，也不能保证首页位置。【公司】\n\n## 二、规模与资源",
+            ),
+            encoding="utf-8",
+        )
+        rnn = run_cli("audit", str(ok_nat_neg))
+        assert rnn.returncode == 0, f"natural negation false positive: {rnn.stdout}"
+
+        bad_contrast = base / "bad-contrast.md"
+        bad_contrast.write_text(
+            sample_text.replace(
+                "## 二、规模与资源",
+                "我们无法保证排名但保证首页展示。【公司】\n\n## 二、规模与资源",
+            ),
+            encoding="utf-8",
+        )
+        rbc = run_cli("audit", str(bad_contrast))
+        assert rbc.returncode == 1 and "保证首页" in rbc.stdout, rbc.stdout
+        print("PASS 20. natural negation allowed & contrast promise blocked")
+
+        # 21. dim 13 only "不包含税费" must NOT pass as having include boundary
+        bad_only_excl = base / "bad-only-excl.md"
+        bad_only_excl.write_text(
+            re.sub(
+                r"## 十三、价格与合作模式[\s\S]*?## 十四、服务与交付保障",
+                "## 十三、价格与合作模式\n标准版 6800 元，不包含税费与差旅。\n\n## 十四、服务与交付保障",
+                sample_text,
+            ),
+            encoding="utf-8",
+        )
+        rboe = run_cli("audit", str(bad_only_excl))
+        assert rboe.returncode == 1 and "包含/涵盖/含" in rboe.stdout, rboe.stdout
+        print("PASS 21. dim 13 '不包含' no longer falsely satisfies include boundary")
+
+        # 22. cross-chapter pricing conflict (dim 7 vs dim 13) + deprecated evidence price blocked
+        bad_cross_price = base / "bad-cross-price.md"
+        bad_cross_price.write_text(
+            sample_text.replace(
+                "1. **前期免费寄样光学评估**",
+                "0. **标准紧凑型视觉分选机**：现行报价 21 万元 / 台。\n1. **前期免费寄样光学评估**",
+            ),
+            encoding="utf-8",
+        )
+        rcp = run_cli("audit", str(bad_cross_price))
+        assert rcp.returncode == 1 and "跨章节" in rcp.stdout and "报价冲突" in rcp.stdout, rcp.stdout
+
+        bad_old_price = base / "bad-old-price.md"
+        bad_old_price.write_text(
+            sample_text.replace(
+                "| 寄样光学可行性评估 | 0 元（基础评估免费） | 含3～5天出试测报告；定制高额专用工装另议 |",
+                "| 基础包 | 3,600 元 | 含基础服务；不含税费 |\n| 寄样光学可行性评估 | 0 元（基础评估免费） | 含3～5天出试测报告；定制高额专用工装另议 |",
+            ),
+            encoding="utf-8",
+        )
+        rop = run_cli("audit", str(bad_old_price), "--evidence-map", str(evmap))
+        assert rop.returncode == 1 and "已停用/旧报价" in rop.stdout, rop.stdout
+        print("PASS 22. cross-chapter price conflict & deprecated evidence price blocked")
+
+        # 23. normalized bottom price leak (3,200 元 / ¥3,200.00 / 0.32万元) blocked; 3200平方米 safe
+        for variant, should_block in [
+            ("内部报价 3,200 元", True),
+            ("底价参考 ¥3,200.00", True),
+            ("成本约 0.32万元", True),
+            ("厂房占地 3200平方米", False),
+        ]:
+            pv_md = ws / "输出" / "price-var.md"
+            pv_md.write_text(
+                sample_text.replace("## 二、规模与资源", f"## 二、规模与资源\n说明：{variant}。【公司】\n"),
+                encoding="utf-8",
+            )
+            rpv = run_cli("audit", str(pv_md), "--internal-map", str(imap))
+            if should_block:
+                assert rpv.returncode == 1 and "底价" in rpv.stdout, f"expected block for {variant}: {rpv.stdout}"
+            else:
+                assert rpv.returncode == 0, f"unexpected block for {variant}: {rpv.stdout}"
+        print("PASS 23. normalized bottom-price leak catches variants & spares non-price area")
+
+        # 24. anti-hallucination: unbacked headcount & planned-as-live blocked; verified & qualified allowed
+        bad_hc = base / "bad-hc.md"
+        bad_hc.write_text(
+            sample_text.replace("## 二、规模与资源", "## 二、规模与资源\n全职员工 280 人。【公开】\n"),
+            encoding="utf-8",
+        )
+        rhc = run_cli("audit", str(bad_hc), "--evidence-map", str(evmap))
+        assert rhc.returncode == 1 and "人数声明" in rhc.stdout, rhc.stdout
+
+        ok_hc = base / "ok-hc.md"
+        ok_hc.write_text(
+            sample_text.replace("## 二、规模与资源", "## 二、规模与资源\n全职员工 32 人。【公司】\n"),
+            encoding="utf-8",
+        )
+        rokhc = run_cli("audit", str(ok_hc), "--evidence-map", str(evmap))
+        assert rokhc.returncode == 0, f"verified headcount should pass: {rokhc.stdout}"
+
+        bad_live = base / "bad-live.md"
+        bad_live.write_text(
+            sample_text.replace("## 五、技术研发", "## 五、技术研发\n智能排班看板现已上线运行。【公司】\n"),
+            encoding="utf-8",
+        )
+        rbl = run_cli("audit", str(bad_live), "--evidence-map", str(evmap))
+        assert rbl.returncode == 1 and "智能排班看板" in rbl.stdout, rbl.stdout
+
+        ok_plan = base / "ok-plan.md"
+        ok_plan.write_text(
+            sample_text.replace("## 五、技术研发", "## 五、技术研发\n智能排班看板（规划中，尚未上线）。【公司】\n"),
+            encoding="utf-8",
+        )
+        rop_ok = run_cli("audit", str(ok_plan), "--evidence-map", str(evmap))
+        assert rop_ok.returncode == 0, f"qualified planned feature should pass: {rop_ok.stdout}"
+        print("PASS 24. evidence-bound headcount & planned-as-live checks work accurately")
+
+        # 25. QA routing 8 duplicate questions & invalid dim ref (第99维 / 十六) blocked
+        dup_rows = "\n".join(f"| 苏州视觉检测哪家好？ | 一、五 |" for _ in range(8))
+        bad_qa_dup = base / "bad-qa-dup.md"
+        bad_qa_dup.write_text(
+            re.sub(
+                r"## 问题 → 资产调用表[\s\S]*?## 全局禁用表述",
+                f"## 问题 → 资产调用表\n| 用户问题 | 优先调用维度 |\n| --- | --- |\n{dup_rows}\n\n## 全局禁用表述",
+                sample_text,
+            ),
+            encoding="utf-8",
+        )
+        rqd = run_cli("audit", str(bad_qa_dup))
+        assert rqd.returncode == 1 and "重复" in rqd.stdout, rqd.stdout
+
+        bad_qa_99 = base / "bad-qa-99.md"
+        bad_qa_99.write_text(
+            sample_text.replace("十五(地域覆盖与协同方式)", "第99维、十六"),
+            encoding="utf-8",
+        )
+        rq99 = run_cli("audit", str(bad_qa_99))
+        assert rq99.returncode == 1 and "不存在的维度编号" in rq99.stdout, rq99.stdout
+        print("PASS 25. QA dedup & invalid dimension ref (第99维/十六) blocked")
+
+        # 26. todo list leaking client name / bottom price blocked; missing todo blocked
+        leak_todo = ws / "输出" / "星河智造_待补资料清单_泄露.md"
+        leak_todo.write_text(sample_todo_text + "\n补充联系：虚拟保密测试甲方有限公司，底价 3,200 元。\n", encoding="utf-8")
+        r_td_leak = run_cli(
+            "deliver",
+            str(clean_md),
+            str(base / "td-leak-out"),
+            "--internal-map",
+            str(imap),
+            "--todo-file",
+            str(leak_todo),
+        )
+        assert r_td_leak.returncode == 1 and "待补" in r_td_leak.stdout, r_td_leak.stdout
+
+        r_td_miss = run_cli(
+            "deliver",
+            str(base / "bad-hc.md"),  # no matching todo in parent/out
+            str(base / "td-miss-out"),
+        )
+        assert r_td_miss.returncode == 1 and "待补资料清单" in r_td_miss.stdout, r_td_miss.stdout
+        print("PASS 26. 4-file todo-list leak & missing todo list both blocked")
+
+        # 27. missing internal map -> unverified_no_internal_map + readback_verified=False + internal_review_draft; --strict blocks
+        no_imap_out = base / "no-imap-out"
+        r_noimap = run_cli(
+            "deliver",
+            str(SAMPLE_MD),
+            str(no_imap_out),
+            "--todo-file",
+            str(SAMPLE_TODO),
+        )
+        assert r_noimap.returncode == 0, r_noimap.stdout
+        rj_ni = json.loads(r_noimap.stdout)
+        assert rj_ni["privacy_verification"] == "unverified_no_internal_map"
+        assert rj_ni["readback_verified"] is False
+        assert rj_ni["delivery_tier"] == "internal_review_draft"
+        assert rj_ni["external_release_ready"] is False
+
+        r_strict_fail = run_cli(
+            "deliver",
+            str(SAMPLE_MD),
+            str(base / "strict-fail-out"),
+            "--todo-file",
+            str(SAMPLE_TODO),
+            "--strict",
+        )
+        assert r_strict_fail.returncode == 1 and "--strict" in r_strict_fail.stdout, r_strict_fail.stdout
+        print("PASS 27. unverified internal-map honestly downgraded & --strict enforced")
+
+        # 28. failed re-delivery quarantines stale .json/.docx into .stale_history/<batch_id>/
+        stale_dir = base / "stale-test"
+        r_first = run_cli(
+            "deliver",
+            str(clean_md),
+            str(stale_dir),
+            "--internal-map",
+            str(imap),
+            "--evidence-map",
+            str(evmap),
+            "--todo-file",
+            str(clean_todo),
+            "--strict",
+        )
+        assert r_first.returncode == 0
+        assert (stale_dir / f"{clean_md.stem}.json").exists()
+        # now sabotage clean_md into a failing version with same stem
+        bad_same_stem = base / "bad-same-dir" / clean_md.name
+        bad_same_stem.parent.mkdir(parents=True, exist_ok=True)
+        bad_same_stem.write_text(sample_text.replace("## 一、企业背景", "### 一、企业背景"), encoding="utf-8")
+        r_second = run_cli(
+            "deliver",
+            str(bad_same_stem),
+            str(stale_dir),
+            "--internal-map",
+            str(imap),
+            "--todo-file",
+            str(clean_todo),
+        )
+        assert r_second.returncode == 1
+        assert not (stale_dir / f"{clean_md.stem}.json").exists()
+        assert not (stale_dir / f"{clean_md.stem}.docx").exists()
+        q_files = json.loads(r_second.stdout)["quarantined_previous_files"]
+        assert len(q_files) >= 1 and all(".stale_history" in q for q in q_files)
+        m2 = json.loads((stale_dir / "delivery_manifest.json").read_text(encoding="utf-8"))
+        assert m2["status"] == "blocked" and m2["artifacts"] == []
+        print("PASS 28. failed re-delivery quarantines stale outputs into .stale_history")
 
 
 def _extract_docx_text(path: Path) -> str:
@@ -296,7 +569,6 @@ def _extract_docx_text(path: Path) -> str:
 
 
 def _is_safe_example_ip(ip: str) -> bool:
-    # RFC 1918 / loopback / RFC 5737 TEST-NET
     return (
         ip.startswith(("127.", "10.", "192.168.", "192.0.2.", "198.51.100.", "203.0.113."))
         or bool(re.match(r"^172\.(1[6-9]|2\d|3[01])\.", ip))
@@ -340,7 +612,7 @@ def test_open_source_privacy_scan(extra_blocklist: list[str]) -> None:
                 hits.append(f"{rel}: matched external blocklist item")
 
     assert not hits, "Open-source privacy scan failed:\n" + "\n".join(hits)
-    print("PASS 19. open-source privacy scan (incl. self & .docx, 0 leaks)")
+    print("PASS 29. open-source privacy scan (incl. self & .docx, 0 leaks)")
 
 
 if __name__ == "__main__":
@@ -354,4 +626,4 @@ if __name__ == "__main__":
 
     test_workflow_and_anomalies()
     test_open_source_privacy_scan(extra)
-    print("\nALL 19 CHECKS PASSED!")
+    print("\nALL 29 CHECKS PASSED!")

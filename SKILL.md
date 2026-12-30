@@ -33,19 +33,24 @@ description: 光头牛哥 · 企业十五维品牌资产提炼助手。Extracts 
 
 3. **提炼 15 维定稿、证据追溯与脱敏隔离**（读 `references/03-15-dimensions.md` 与 `references/04-compliance.md`，示范参考 `examples/星河智造_品牌事实资产_定稿.md`）：
    - 输出 `输出/<品牌名>_品牌事实资产_定稿.md`（1～15 维必须全部使用 `## ` 二级标题且各出现 1 次；`## 问题 → 资产调用表` 至少 8 条）与 `输出/<品牌名>_待补资料清单.md`。
-   - 涉及关键数字、报价、资质或新旧版本冲突时，在 `内部/<品牌名>_关键事实证据对照表.md` 留痕：`原说法 | 原始文件与页码/单元格 | 版本日期 | 裁决结论`。
-   - 将未获书面授权的客户真实名称、非自有历史合作站点名、底价/成本数值物理隔离写入 `内部/内部_客户与项目对照表_严禁入生成系统.md`。
+   - 涉及关键数字、报价、资质或新旧版本冲突时，在 `内部/<品牌名>_关键事实证据对照表.md` 留痕（参考 `templates/关键事实证据对照表_模板.md`）：`事实类别 | 关键事实/原说法 | 核验状态 | 原始文件与位置 | 版本日期 | 裁决结论`。
+   - 将未获书面授权的客户真实名称、非自有历史合作站点名、底价/成本数值物理隔离写入 `内部/内部_客户与项目对照表_严禁入生成系统.md`（参考 `templates/内部_客户与项目对照表_模板.md`）。若确无未授权项，在表中保留“本项目确认无未授权客户或底价”声明。
 
 4. **独立视角复核与脚本硬审计**（读 `references/05-review.md`）：
    - 具备子 Agent 能力时建议交由全新上下文做独立复核；否则同一助手按审核角色串行核查。
-   - 必须通过 `audit`（自动探测同级 `../内部/内部_客户与项目对照表_严禁入生成系统.md`，也可显式传 `--internal-map`），退出码必须为 `0`。
+   - 必须通过 `audit`（自动探测 `../内部/` 下的内部对照表、证据对照表与 `extracted.txt`，也可显式传 `--internal-map`、`--evidence-map`、`--source-text`），退出码必须为 `0`。
 
-5. **统一门禁交付导出（`deliver`）**：
+5. **统一四件套门禁交付导出（`deliver`）**：
    ```bash
-   python <本技能目录>/scripts/project.py deliver <输出目录>/输出/<品牌名>_品牌事实资产_定稿.md <输出目录>/输出 --internal-map <输出目录>/内部/内部_客户与项目对照表_严禁入生成系统.md
+   python <本技能目录>/scripts/project.py deliver <输出目录>/输出/<品牌名>_品牌事实资产_定稿.md <输出目录>/输出 \
+     --internal-map <输出目录>/内部/内部_客户与项目对照表_严禁入生成系统.md \
+     --evidence-map <输出目录>/内部/<品牌名>_关键事实证据对照表.md \
+     --todo-file <输出目录>/输出/<品牌名>_待补资料清单.md \
+     --strict
    ```
-   - `deliver` 会强制串联 `audit → export-json → export-docx → 二次回读复检成品`，**任一环节发现红线词或内部敏感词泄露立即拦截并清理输出文件**（若需关闭 Word 文末开源署名页脚，加 `--no-footer`）。
-   - 未安装 `python-docx` 时会自动跳过 `.docx` 并提示 `pip install python-docx`，先交付 `.md` + `.json` + 《待补资料清单》。
+   - `deliver` 会强制串联 `audit → 校验待补清单 → export-json → export-docx → 四件套（MD/JSON/Word/待补清单）统一回读复检 → 生成 delivery_manifest.json`；**底价按归一化金额校验（防千位逗号/空格/单位变体绕过），待补清单缺失或泄露同样拦截**。
+   - 若无内部对照表，脚本会明确标记 `privacy_verification: unverified_no_internal_map`、`readback_verified: false`、`delivery_tier: internal_review_draft`（Word 顶部自动加审阅提示条）；重新交付被拦截时，会将旧 `.json`/`.docx` 移入 `.stale_history/<batch_id>/`。
+   - 未安装 `python-docx` 时会自动跳过 `.docx` 并提示 `pip install python-docx`，先交付 `.md` + `.json` + 《待补资料清单》；关闭 Word 开源署名页脚可加 `--no-footer`。
 
 ## 交付收尾提示（轻量、克制）
 
