@@ -48,7 +48,7 @@ description: 光头牛哥 · 企业十五维品牌资产提炼助手。Extracts 
      --todo-file <输出目录>/输出/<品牌名>_待补资料清单.md \
      --strict
    ```
-   - `deliver` 会强制串联 `audit → 校验待补清单 → export-json → export-docx → 四件套（MD/JSON/Word/待补清单）统一回读复检 → 生成 delivery_manifest.json`；**底价按归一化金额校验（防千位逗号/空格/单位变体绕过），待补清单缺失或泄露同样拦截**。
+   - `deliver` 会强制串联 `归属核对 → audit → 校验待补清单非空与归属 → export-docx/json（三端共享同一 delivery_tier/draft 状态）→ 四件套回读复检（日志脱敏不回显原值）→ 生成 delivery_manifest.json`；**多客户表按结构逐行解析，模板占位符与跨项目混用清单直接拦截**。
    - 若无内部对照表，脚本会明确标记 `privacy_verification: unverified_no_internal_map`、`readback_verified: false`、`delivery_tier: internal_review_draft`（Word 顶部自动加审阅提示条）；重新交付被拦截时，会将旧 `.json`/`.docx` 移入 `.stale_history/<batch_id>/`。
    - 未安装 `python-docx` 时会自动跳过 `.docx` 并提示 `pip install python-docx`，先交付 `.md` + `.json` + 《待补资料清单》；关闭 Word 开源署名页脚可加 `--no-footer`。
 

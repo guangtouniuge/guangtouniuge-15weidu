@@ -30,7 +30,7 @@ from xml.etree import ElementTree as ET
 
 TOOL_NAME = "guangtouniuge-15weidu"
 TOOL_DISPLAY_NAME = "光头牛哥 · 企业十五维品牌资产提炼助手"
-TOOL_VERSION = "1.2.0"
+TOOL_VERSION = "1.3.0"
 INTERNAL_MAP_FILENAME = "内部_客户与项目对照表_严禁入生成系统.md"
 MANIFEST_FILENAME = "delivery_manifest.json"
 STALE_HISTORY_DIR = ".stale_history"
@@ -338,16 +338,100 @@ def _resolve_effective_source_text(md_path: Path, source_text: Path | None) -> P
     return _auto_discover_source_text(md_path)
 
 
+def _extract_brand_tokens(md_path: Path, text: str = "") -> list[str]:
+    """提取文件归属品牌标识（文件名去标准后缀 + 首个一级标题首段），用于防止跨项目混用。"""
+    tokens: list[str] = []
+    stem = md_path.stem
+    cleaned_stem = re.sub(
+        r"[_-]?(?:品牌事实资产|品牌事实台账|待补资料清单|资料补充清单|关键事实证据对照表|关键事实证据|证据对照表|定稿|草稿|示范样例|泄露)$",
+        "",
+        stem,
+    )
+    cleaned_stem = re.sub(
+        r"[_-]?(?:品牌事实资产|品牌事实台账|待补资料清单|资料补充清单|关键事实证据对照表|关键事实证据|证据对照表|定稿|草稿|示范样例|泄露)$",
+        "",
+        cleaned_stem,
+    ).strip(" _-")
+    if cleaned_stem and len(cleaned_stem) >= 2:
+        tokens.append(cleaned_stem)
+
+    if text:
+        for ln in text.splitlines()[:15]:
+            s = ln.strip()
+            if s.startswith("# "):
+                h = s[2:].strip()
+                first_seg = re.split(r"[·—–\-|：:]", h)[0].strip()
+                first_seg = re.sub(
+                    r"(?:品牌事实资产|品牌事实台账|待补资料清单|资料补充清单|关键事实证据对照表|关键事实证据).*$",
+                    "",
+                    first_seg,
+                ).strip(" _-·")
+                if first_seg and len(first_seg) >= 2:
+                    tokens.append(first_seg)
+                break
+    return list(dict.fromkeys(tokens))
+
+
+def _check_project_ownership(
+    target_path: Path,
+    target_text: str,
+    owner_tokens: list[str],
+    role_label: str,
+) -> str | None:
+    """校验配套文件（待补清单/证据对照表）是否明确归属于另一个不同品牌；冲突时返回错误说明。"""
+    if not owner_tokens:
+        return None
+    target_tokens = _extract_brand_tokens(target_path, target_text)
+    if not target_tokens:
+        return None
+    # 任意双向包含匹配即视为同项目
+    for ot in owner_tokens:
+        for tt in target_tokens:
+            if ot == tt or ot in tt or tt in ot:
+                return None
+    # 若 target 正文首部提到当前品牌名，也视为匹配
+    head_preview = "\n".join(target_text.splitlines()[:8])
+    if any(ot in head_preview for ot in owner_tokens):
+        return None
+    return (
+        f"{role_label}归属不匹配：当前项目为「{owner_tokens[0]}」，"
+        f"但文件「{target_path.name}」归属「{target_tokens[0]}」，已禁止跨项目混用"
+    )
+
+
+def _has_substantive_todo_content(todo_text: str) -> bool:
+    """待补清单必须含实质内容（至少 1 条数据行、列表项或非标题正文），禁止纯空白/仅标题通过。"""
+    lines = todo_text.splitlines()
+    tables = _parse_markdown_tables(lines)
+    if any(len(tb["rows"]) > 0 for tb in tables):
+        return True
+    for raw in lines:
+        s = raw.strip()
+        if not s or s == "---" or s.startswith(("#", ">", "|", "<!--")):
+            continue
+        if len(s) >= 2:
+            return True
+    return False
+
+
 def _auto_discover_todo_file(md_path: Path, out_dir: Path | None = None) -> Path | None:
-    brand_prefix = md_path.stem.split("_")[0]
+    """严格按当前项目品牌归属自动发现待补清单，绝不盲目拿走同目录下其他项目的唯一清单。"""
+    md_text = md_path.read_text(encoding="utf-8", errors="replace") if md_path.exists() else ""
+    owner_tokens = _extract_brand_tokens(md_path, md_text)
+    if not owner_tokens:
+        return None
     dirs = [d for d in (out_dir, md_path.resolve().parent) if d is not None and d.exists() and d.is_dir()]
     for d in dirs:
-        exact = d / f"{brand_prefix}_待补资料清单.md"
-        if exact.exists() and exact.is_file():
-            return exact
-        matches = sorted([f for f in d.iterdir() if f.is_file() and f.suffix.lower() == ".md" and "待补资料清单" in f.name])
-        if len(matches) == 1:
-            return matches[0]
+        for tok in owner_tokens:
+            exact = d / f"{tok}_待补资料清单.md"
+            if exact.exists() and exact.is_file():
+                return exact
+        for f in sorted(d.iterdir()):
+            if not (f.is_file() and f.suffix.lower() == ".md" and ("待补资料清单" in f.name or "资料补充清单" in f.name)):
+                continue
+            ftext = f.read_text(encoding="utf-8", errors="replace")
+            if _check_project_ownership(f, ftext, owner_tokens, "待补资料清单") is None:
+                return f
     return None
 
 
@@ -536,12 +620,33 @@ def cmd_extract_dir(dir_path: Path, out_file: Path | None = None) -> dict:
     }
 
 
+TEMPLATE_PLACEHOLDER_PAT = re.compile(
+    r"填写未授权|填写非自有历史|按实际情况保留或删除本行|（如\s*3,200\s*元，仅内部）|\(如\s*3,200\s*元，仅内部\)|请填写"
+)
+QUANTIFIED_EFFECT_PAT = re.compile(
+    r"(?:缩短|降低|下降|提升|提高|节省|减少|增长|增加|提升约|下降约|降低约|缩短了|节省了|提高了|提升了|降低了)\s*(?:约\s*)?(\d+(?:\.\d+)?\s*(?:%|％|倍))"
+)
+UNQUANTIFIED_NEG_PAT = re.compile(r"未测算|未提供|尚未测算|不承诺|无数据|待补|暂无|不保证|无法保证")
+HEADCOUNT_CATEGORY_PAT = re.compile(r"团队|规模|人数|人员|组织|员工|人力")
+CASE_CATEGORY_PAT = re.compile(r"案例|成果|效果|验收|业绩|绩效")
+PRICE_CATEGORY_PAT = re.compile(r"报价|价格|收费|费用")
+REGION_CATEGORY_PAT = re.compile(r"地域|覆盖|现场|上门|服务范围")
+REGION_OVERREACH_PAT = re.compile(r"全国(?:均可|统一|全覆盖)?(?:现场|上门)|全国上门|全国现场服务")
+
+
 def _parse_internal_secrets(map_path: Path) -> dict:
-    """解析内部对照表，返回 {names: [...], prices: [{raw, yuan}], confirmed_none: bool}。"""
-    text = map_path.read_text(encoding="utf-8")
-    names: list[str] = []
+    """严格按 Markdown 表格结构解析内部对照表，表头仅取首行，绝不把数据行误判为表头。"""
+    text = map_path.read_text(encoding="utf-8-sig")
+    lines = text.splitlines()
+    names: list[dict] = []
     prices: list[dict] = []
+    seen_names: set[str] = set()
     seen_price_yuan: set[float] = set()
+    placeholder_rows: list[str] = []
+    anomalous_rows: list[str] = []
+    raw_rows_count = 0
+    parsed_rows_count = 0
+
     skip_tokens = {
         "编号",
         "真实名称",
@@ -562,101 +667,154 @@ def _parse_internal_secrets(map_path: Path) -> dict:
         "敏感值",
         "无",
         "暂无",
+        "—",
+        "-",
         "---",
     }
-    confirmed_none = bool(
+
+    unfilled_template = bool(TEMPLATE_PLACEHOLDER_PAT.search(text))
+    confirmed_none = (not unfilled_template) and bool(
         re.search(r"(?:确认)?无未授权(?:客户或底价|客户|敏感项)|本(?:项目|次)无未授权敏感项|无敏感项", text)
     )
 
-    lines = text.splitlines()
-    current_price_cols: set[int] = set()
-    current_name_cols: set[int] = set()
+    tables = _parse_markdown_tables(lines)
+    for t_idx, tb in enumerate(tables, 1):
+        headers = [re.sub(r"[`*]", "", h).strip() for h in tb["headers"]]
+        id_col = next((i for i, h in enumerate(headers) if "编号" in h or h.upper() == "ID"), 0)
+        name_col = next(
+            (i for i, h in enumerate(headers) if any(k in h for k in ("真实名称", "内部名称", "客户真实名称"))),
+            1 if len(headers) > 1 else -1,
+        )
+        price_cols = {
+            i for i, h in enumerate(headers) if any(k in h for k in ("底价", "成本", "进价", "内部价", "敏感值"))
+        }
 
-    for raw in lines:
-        line = raw.strip()
-        if not line or line.startswith(("#", ">")):
-            if not line:
-                current_price_cols = set()
-                current_name_cols = set()
-            continue
-        if line.startswith("|") and line.endswith("|"):
-            cells = [re.sub(r"[`*]", "", c).strip() for c in line.strip("|").split("|")]
-            if all(re.fullmatch(r"[-:\s]+", c or "-") for c in cells):
+        for r_idx, row in enumerate(tb["rows"], 1):
+            vals = [re.sub(r"[`*]", "", str(v)).strip() for v in row.values()]
+            if not any(vals):
                 continue
-            # 表头行按语义动态识别名称列与底价列
-            if any(k in "".join(cells) for k in ("真实名称", "内部名称", "客户真实名称", "底价", "成本")):
-                current_price_cols = {
-                    i for i, c in enumerate(cells) if any(k in c for k in ("底价", "成本", "进价", "内部价", "敏感值"))
-                }
-                current_name_cols = {
-                    i for i, c in enumerate(cells) if any(k in c for k in ("真实名称", "内部名称", "客户真实名称"))
-                }
+            raw_rows_count += 1
+            joined_row = " | ".join(vals)
+            if TEMPLATE_PLACEHOLDER_PAT.search(joined_row):
+                unfilled_template = True
+                placeholder_rows.append(f"T{t_idx}-R{r_idx}")
                 continue
 
-            for idx, clean in enumerate(cells):
+            rec_id = vals[id_col] if (0 <= id_col < len(vals) and vals[id_col] and vals[id_col] not in skip_tokens) else f"T{t_idx}-R{r_idx}"
+            row_hit = False
+
+            # 1) 真实名称列（绝不因备注或底价列文案而跳过整行）
+            if 0 <= name_col < len(vals):
+                cname = vals[name_col]
+                if (
+                    len(cname) >= 2
+                    and cname not in skip_tokens
+                    and not cname.startswith("某")
+                    and not re.fullmatch(r"[A-Z]{1,4}-?\d{1,4}", cname)
+                    and not _extract_price_mentions(cname)
+                ):
+                    if cname not in seen_names:
+                        seen_names.add(cname)
+                        names.append({"id": rec_id, "value": cname})
+                    row_hit = True
+
+            # 2) 其他列中的实体名称兜底（排除编号/底价/对外称谓/备注中的纯说明）
+            for idx, clean in enumerate(vals):
+                if idx == id_col or idx in price_cols or idx == name_col:
+                    continue
+                if (
+                    len(clean) >= 4
+                    and any(k in clean for k in ("公司", "律所", "医院", "学院", "厂"))
+                    and not clean.startswith("某")
+                    and clean not in skip_tokens
+                    and not TEMPLATE_PLACEHOLDER_PAT.search(clean)
+                    and not any(k in clean for k in ("未授权", "仅供内部", "仅内部", "脱敏", "对外", "待补"))
+                ):
+                    if clean not in seen_names:
+                        seen_names.add(clean)
+                        names.append({"id": rec_id, "value": clean})
+                    row_hit = True
+
+            # 3) 底价列及任意含底价/成本前缀或金额形态的列
+            for idx, clean in enumerate(vals):
                 if not clean or clean in skip_tokens:
                     continue
-                is_name_col = (idx in current_name_cols) if current_name_cols else (idx == 1)
-                if (
-                    is_name_col
-                    and len(clean) >= 2
-                    and not re.fullmatch(r"[A-Z]{1,4}-?\d{1,4}", clean)
-                    and not clean.startswith("某")
-                    and not _extract_price_mentions(clean)
-                ):
-                    names.append(clean)
-                elif len(clean) >= 4 and any(k in clean for k in ("公司", "律所", "医院", "学院", "厂")) and not clean.startswith("某"):
-                    if idx not in current_price_cols:
-                        names.append(clean)
-
-                is_price_col = idx in current_price_cols
+                is_price_col = idx in price_cols
                 if is_price_col or re.search(r"(?:底价|成本|进价|内部价)", clean):
                     for pm in _extract_price_mentions(clean):
                         for y in pm["flat"]:
-                            if y > 0 and y not in seen_price_yuan:
-                                seen_price_yuan.add(y)
-                                prices.append({"raw": pm["raw"], "yuan": y})
+                            if y > 0:
+                                if y not in seen_price_yuan:
+                                    seen_price_yuan.add(y)
+                                    prices.append({"id": rec_id, "raw": pm["raw"], "yuan": y})
+                                row_hit = True
                 elif idx >= 3 and re.fullmatch(r"[¥￥]?\s*\d[\d,]*(?:\.\d+)?\s*(?:万元|万|元)", clean):
                     for pm in _extract_price_mentions(clean):
                         for y in pm["flat"]:
-                            if y > 0 and y not in seen_price_yuan:
-                                seen_price_yuan.add(y)
-                                prices.append({"raw": pm["raw"], "yuan": y})
-        else:
-            # 支持非表格行：如 "- 底价：3,200 元" 或 "- 保密客户：XX有限公司"
-            for pm in re.finditer(r"(?:底价|成本价|内部价|敏感值)[:：\s]*([^\s；;，,。]+)", line):
-                val = pm.group(1).strip()
-                if not val or val in skip_tokens:
-                    continue
-                price_hits = _extract_price_mentions(val)
-                if price_hits:
-                    for h in price_hits:
-                        for y in h["flat"]:
-                            if y > 0 and y not in seen_price_yuan:
-                                seen_price_yuan.add(y)
-                                prices.append({"raw": h["raw"], "yuan": y})
-                elif len(val) >= 2:
-                    names.append(val)
+                            if y > 0:
+                                if y not in seen_price_yuan:
+                                    seen_price_yuan.add(y)
+                                    prices.append({"id": rec_id, "raw": pm["raw"], "yuan": y})
+                                row_hit = True
+
+            if row_hit:
+                parsed_rows_count += 1
+            else:
+                anomalous_rows.append(rec_id)
+
+    # 支持非表格行：如 "- 底价：3,200 元" 或 "- 保密客户：XX有限公司"
+    in_table = False
+    for ln_idx, raw in enumerate(lines, 1):
+        line = raw.strip()
+        if line.startswith("|") and line.endswith("|"):
+            in_table = True
+            continue
+        in_table = False
+        if not line or line.startswith(("#", ">")):
+            continue
+        if TEMPLATE_PLACEHOLDER_PAT.search(line):
+            continue
+        for pm in re.finditer(r"(?:底价|成本价|内部价|敏感值|保密客户)[:：\s]*([^\s；;，,。]+)", line):
+            val = pm.group(1).strip()
+            if not val or val in skip_tokens:
+                continue
+            price_hits = _extract_price_mentions(val)
+            if price_hits:
+                for h in price_hits:
+                    for y in h["flat"]:
+                        if y > 0 and y not in seen_price_yuan:
+                            seen_price_yuan.add(y)
+                            prices.append({"id": f"L{ln_idx}", "raw": h["raw"], "yuan": y})
+            elif len(val) >= 2 and val not in seen_names:
+                seen_names.add(val)
+                names.append({"id": f"L{ln_idx}", "value": val})
 
     return {
-        "names": list(dict.fromkeys(names)),
+        "names": names,
         "prices": prices,
+        "raw_rows_count": raw_rows_count,
+        "parsed_rows_count": parsed_rows_count,
+        "placeholder_rows": placeholder_rows,
+        "anomalous_rows": anomalous_rows,
+        "unfilled_template": unfilled_template,
         "confirmed_none": confirmed_none,
-        "total_items": len(set(names)) + len(prices),
+        "total_items": len(names) + len(prices),
     }
 
 
 def _find_internal_leaks(lines: list[str], secret_info: dict, *, label_prefix: str = "") -> list[str]:
-    """统一泄露检测：客户真名按原串匹配，底价按归一化金额（元）匹配，规避千位分隔/空格/单位绕过。"""
+    """统一泄露检测：报错与日志仅保留行号与记录编号，绝不把客户原名或底价明文写入交付日志。"""
     errors: list[str] = []
     prefix = f"{label_prefix}" if label_prefix else ""
     names = secret_info.get("names", [])
     prices = secret_info.get("prices", [])
 
     for lineno, raw in enumerate(lines, 1):
-        for name in names:
-            if name in raw:
-                errors.append(f"{prefix}第 {lineno} 行疑似泄露内部敏感信息「{name}」")
+        for item in names:
+            val = item["value"] if isinstance(item, dict) else item
+            rid = item.get("id", "?") if isinstance(item, dict) else "?"
+            if val and val in raw:
+                errors.append(f"{prefix}第 {lineno} 行疑似泄露内部对照表受保护名称 [{rid}]（已脱敏隐去原值）")
         if prices:
             mentions = _extract_price_mentions(raw)
             if mentions:
@@ -664,15 +822,16 @@ def _find_internal_leaks(lines: list[str], secret_info: dict, *, label_prefix: s
                     for y in m["flat"]:
                         for sp in prices:
                             if abs(y - sp["yuan"]) < 1e-4:
+                                rid = sp.get("id", "?")
                                 errors.append(
-                                    f"{prefix}第 {lineno} 行疑似泄露内部底价「{sp['raw']}」（命中表述：{m['raw']}）"
+                                    f"{prefix}第 {lineno} 行疑似泄露内部对照表受保护底价 [{rid}]（已脱敏隐去金额）"
                                 )
     return errors
 
 
 def _parse_evidence_map(ev_path: Path) -> list[dict]:
-    """解析关键事实证据对照表，兼容 4/5/6 列常见 Markdown 表格。"""
-    lines = ev_path.read_text(encoding="utf-8").splitlines()
+    """解析关键事实证据对照表，兼容 4/5/6 列并过滤空白/模板占位符行。"""
+    lines = ev_path.read_text(encoding="utf-8-sig").splitlines()
     tables = _parse_markdown_tables(lines)
     entries: list[dict] = []
     for tb in tables:
@@ -697,17 +856,20 @@ def _parse_evidence_map(ev_path: Path) -> list[dict]:
         for r in tb["rows"]:
             vals = list(r.values())
             fact = vals[fact_col].strip() if 0 <= fact_col < len(vals) else ""
-            if not fact or fact in ("-", "示例"):
+            if not fact or fact in ("-", "示例", "—"):
                 continue
+            if TEMPLATE_PLACEHOLDER_PAT.search(" ".join(str(v) for v in vals)):
+                continue
+            category = vals[cat_col].strip() if 0 <= cat_col < len(vals) else ""
             status = vals[status_col].strip() if 0 <= status_col < len(vals) else ""
             source = vals[src_col].strip() if 0 <= src_col < len(vals) else ""
             date_s = vals[date_col].strip() if 0 <= date_col < len(vals) else ""
             decision = vals[dec_col].strip() if 0 <= dec_col < len(vals) else ""
             combined_status = f"{status} {decision}".strip()
-            has_source = bool(source and source not in ("-", "无", "暂无", "待补", "缺失"))
+            has_source = bool(source and source not in ("-", "—", "无", "暂无", "待补", "缺失"))
             entries.append(
                 {
-                    "category": vals[cat_col].strip() if 0 <= cat_col < len(vals) else "",
+                    "category": category,
                     "fact": fact,
                     "status": status,
                     "source": source,
@@ -716,6 +878,18 @@ def _parse_evidence_map(ev_path: Path) -> list[dict]:
                     "is_verified": bool(VERIFIED_STATUS_PAT.search(combined_status)) and has_source,
                     "is_unreleased_or_invalid": bool(UNRELEASED_STATUS_PAT.search(combined_status)),
                     "is_deprecated_price": bool(DEPRECATED_PRICE_PAT.search(combined_status)),
+                    "is_headcount_evidence": bool(
+                        HEADCOUNT_CATEGORY_PAT.search(category)
+                        or (
+                            re.search(r"\d[\d,]*\s*(?:余)?\s*(?:人|名|位)", fact)
+                            and not re.search(r"(?:万元|万|元)", fact)
+                        )
+                    ),
+                    "is_price_evidence": bool(
+                        PRICE_CATEGORY_PAT.search(category) or bool(_extract_price_mentions(fact))
+                    ),
+                    "is_case_evidence": bool(CASE_CATEGORY_PAT.search(category)),
+                    "is_region_evidence": bool(REGION_CATEGORY_PAT.search(category)),
                 }
             )
     return entries
@@ -1136,15 +1310,24 @@ def cmd_audit(
             if not (has_fit and has_unfit):
                 errors.append("第十二维缺少独立的「适合」与「不适合」双向场景对照")
 
-    # 4. 加载证据对照表与合并原文
+    # 4. 加载证据对照表与合并原文（校验归属一致性与非空实质性）
+    owner_tokens = _extract_brand_tokens(md_path, content)
     evidence_entries: list[dict] = []
     evidence_verification = "unverified_no_evidence_map"
     if effective_ev is not None:
         if not effective_ev.exists():
             errors.append(f"指定的关键事实证据对照表不存在：{effective_ev}")
         else:
+            ev_text = effective_ev.read_text(encoding="utf-8-sig", errors="replace")
+            ev_owner_err = _check_project_ownership(effective_ev, ev_text, owner_tokens, "关键事实证据对照表")
+            if ev_owner_err:
+                errors.append(ev_owner_err)
             evidence_entries = _parse_evidence_map(effective_ev)
-            evidence_verification = "verified_with_evidence_map"
+            if not evidence_entries:
+                evidence_verification = "empty_evidence_map"
+                errors.append("关键事实证据对照表为空或仅含占位符，禁止当作已核验依据")
+            else:
+                evidence_verification = "verified_with_evidence_map"
 
     source_text_content = ""
     if effective_src is not None:
@@ -1153,9 +1336,9 @@ def cmd_audit(
         else:
             source_text_content = effective_src.read_text(encoding="utf-8", errors="replace")
             if evidence_verification == "unverified_no_evidence_map":
-                evidence_verification = "source_text_checked"
+                evidence_verification = "source_text_unverified"
 
-    # 5. 第十三维报价边界（修复“不包含”误判）+ 全篇跨章节报价冲突与旧报价拦截
+    # 5. 第十三维报价边界 + 全篇跨章节报价冲突 + 证据表报价正向核验
     occ13 = dim_occurrences["十三"]
     if len(occ13) == 1:
         b13 = occ13[0][2]
@@ -1165,6 +1348,30 @@ def cmd_audit(
                 errors.append("第十三维已写入报价金额，但缺少「包含/涵盖/含」服务范围说明")
             if not EXCLUDE_BOUNDARY_PAT.search(text13):
                 errors.append("第十三维已写入报价金额，但缺少「不含/不包含/另计/另议」边界说明")
+
+        # 若证据表登记了至少 1 条已核实报价，则第 13 维所有具体收费金额必须命中已核实集合（防止 6800 改为无依据 9800）
+        verified_price_yuan = {
+            y
+            for ev in evidence_entries
+            if ev["is_verified"] and ev["is_price_evidence"]
+            for pm in _extract_price_mentions(ev["fact"])
+            for y in pm["flat"]
+            if y > 0
+        }
+        if verified_price_yuan:
+            for offset, raw in enumerate(b13, 1):
+                s = raw.strip()
+                if not s or NEGATION_PREFIX_PAT.match(s) or HISTORICAL_PRICE_SKIP_PAT.search(s):
+                    continue
+                lineno = occ13[0][1] + offset
+                for pm in _extract_price_mentions(s):
+                    for y in pm["flat"]:
+                        if y <= 0:
+                            continue
+                        if not any(abs(y - vy) < 1e-4 for vy in verified_price_yuan):
+                            errors.append(
+                                f"第 {lineno} 行（第十三维）报价金额「{pm['raw']}」未在关键事实证据对照表找到已核实依据，请补证或标「待补」"
+                            )
 
     price_errors, price_warnings = _audit_cross_section_pricing(dim_occurrences, evidence_entries)
     errors.extend(price_errors)
@@ -1237,9 +1444,13 @@ def cmd_audit(
     if tag_counts["公开"] + tag_counts["公司"] + tag_counts["口述"] == 0:
         errors.append("全文缺少【公开】/【公司】/【口述】来源分级标签，禁止无来源定稿直接交付")
 
-    # 8. 人数防幻觉校验（针对第 1、2、4 维）
+    # 8. 人数防幻觉校验（严格按类别+单位隔离，绝不把 6800 元报价当成 6800 人的依据）
     source_norm = source_text_content.replace(",", "") if source_text_content else ""
-    verified_ev_texts = [ev["fact"].replace(",", "") for ev in evidence_entries if ev["is_verified"]]
+    verified_headcount_texts = [
+        ev["fact"].replace(",", "")
+        for ev in evidence_entries
+        if ev["is_verified"] and ev["is_headcount_evidence"]
+    ]
     for num in ("一", "二", "四"):
         occ = dim_occurrences.get(num, [])
         if len(occ) != 1:
@@ -1255,10 +1466,12 @@ def cmd_audit(
                     continue
                 for raw_seg, n_norm in _extract_headcount_numbers(clause):
                     if evidence_entries:
-                        backed = any(re.search(rf"(?<!\d){re.escape(n_norm)}(?!\d)", t) for t in verified_ev_texts)
+                        backed = any(
+                            re.search(rf"(?<!\d){re.escape(n_norm)}(?!\d)", t) for t in verified_headcount_texts
+                        )
                         if not backed:
                             errors.append(
-                                f"第 {lineno} 行（第{num}维）人数声明「{raw_seg}」未在关键事实证据对照表中找到已核实记录，请补证或改标「待补」"
+                                f"第 {lineno} 行（第{num}维）人数声明「{raw_seg}」未在关键事实证据对照表中找到已核实的团队/人数记录，请补证或改标「待补」"
                             )
                     elif source_norm:
                         if not re.search(rf"(?<!\d){re.escape(n_norm)}(?!\d)", source_norm):
@@ -1270,6 +1483,53 @@ def cmd_audit(
                             errors.append(
                                 f"第 {lineno} 行（第{num}维）人数声明「{raw_seg}」缺少证据对照表或公开核验依据（如社保/年报/工商公示），请补证或改标「待补」"
                             )
+
+    # 8b. 案例/实际成果量化效果正向核验（防止虚构“工时缩短 83%”等无依据成效）
+    if evidence_entries:
+        verified_effect_texts = [
+            ev["fact"].replace(" ", "").replace("％", "%")
+            for ev in evidence_entries
+            if ev["is_verified"] and (ev["is_case_evidence"] or "%" in ev["fact"] or "％" in ev["fact"] or "倍" in ev["fact"])
+        ]
+        for num in ("十", "十一"):
+            occ = dim_occurrences.get(num, [])
+            if len(occ) != 1:
+                continue
+            _, start_line, body_lines = occ[0]
+            for offset, raw in enumerate(body_lines, 1):
+                s = raw.strip()
+                if not s or NEGATION_PREFIX_PAT.match(s):
+                    continue
+                lineno = start_line + offset
+                for clause in _split_clauses(s):
+                    if CLAUSE_NEGATION_PAT.search(clause) or UNQUANTIFIED_NEG_PAT.search(clause):
+                        continue
+                    for em in QUANTIFIED_EFFECT_PAT.finditer(clause):
+                        metric = em.group(1).replace(" ", "").replace("％", "%")
+                        if not any(metric in t for t in verified_effect_texts):
+                            errors.append(
+                                f"第 {lineno} 行（第{num}维）量化效果声明「{em.group(0).strip()}」未在关键事实证据对照表找到已核实依据，请补证或改写为待补"
+                            )
+
+        # 8c. 现场服务地域防越界（若证据表写明“仅限某地现场”，禁止第 15 维宣称全国上门/全国现场服务）
+        has_local_only_region = any(
+            ev["is_verified"] and ev["is_region_evidence"] and re.search(r"仅限.{1,10}(?:现场|上门)", ev["fact"])
+            for ev in evidence_entries
+        )
+        if has_local_only_region and len(dim_occurrences.get("十五", [])) == 1:
+            occ15 = dim_occurrences["十五"][0]
+            for offset, raw in enumerate(occ15[2], 1):
+                s = raw.strip()
+                if not s or NEGATION_PREFIX_PAT.match(s):
+                    continue
+                lineno = occ15[1] + offset
+                for clause in _split_clauses(s):
+                    if CLAUSE_NEGATION_PAT.search(clause) or "不" in clause[:6]:
+                        continue
+                    if REGION_OVERREACH_PAT.search(clause):
+                        errors.append(
+                            f"第 {lineno} 行（第十五维）与证据表「仅限本地现场」范围冲突：{clause[:60]}"
+                        )
 
     # 9. 规划中/未上线/审核中状态防越界校验
     unreleased_anchors = _extract_unreleased_anchors(evidence_entries, source_text_content)
@@ -1321,7 +1581,7 @@ def cmd_audit(
             continue
         if "【内部】" in s:
             tag_counts["内部"] += 1
-            errors.append(f"第 {lineno} 行疑似保留了【内部】条目：{s[:60]}")
+            errors.append(f"第 {lineno} 行疑似保留了【内部】标记内容（已脱敏隐去原文）")
         if NEGATION_PREFIX_PAT.match(s):
             continue
         is_pending_table_row = s.startswith("|") and bool(re.search(r"待补|审核中|不对外宣传|未获批前", s))
@@ -1334,9 +1594,12 @@ def cmd_audit(
                         continue
                     errors.append(f"第 {lineno} 行命中红线词「{term}」：{clause[:70]}")
 
-    # 11. 内部敏感名称与底价归一化泄露检查 + 明确隐私核验状态
+    # 11. 内部敏感名称与底价归一化泄露检查 + 模板占位/漏读阻断 + 明确隐私核验状态
     checked_internal_names = 0
     checked_internal_prices = 0
+    internal_raw_rows = 0
+    internal_parsed_rows = 0
+    internal_anomalous_rows: list[str] = []
     privacy_verification = "unverified_no_internal_map"
     if effective_map is not None:
         if not effective_map.exists():
@@ -1345,7 +1608,19 @@ def cmd_audit(
             secret_info = _parse_internal_secrets(effective_map)
             checked_internal_names = len(secret_info["names"])
             checked_internal_prices = len(secret_info["prices"])
-            if secret_info["total_items"] > 0 or secret_info["confirmed_none"]:
+            internal_raw_rows = secret_info["raw_rows_count"]
+            internal_parsed_rows = secret_info["parsed_rows_count"]
+            internal_anomalous_rows = secret_info["anomalous_rows"]
+
+            if secret_info["unfilled_template"]:
+                privacy_verification = "unfilled_internal_map_template"
+                errors.append("内部对照表仍含未填写的模板占位内容，请删掉示例并填写真实受保护项或明确声明无敏感项")
+            elif internal_anomalous_rows:
+                privacy_verification = "incomplete_internal_map_parse"
+                errors.append(
+                    f"内部对照表存在未能完整解析的数据行（共 {len(internal_anomalous_rows)} 行：{'、'.join(internal_anomalous_rows[:10])}），为防漏读脱敏已阻断正式外发"
+                )
+            elif secret_info["total_items"] > 0 or secret_info["confirmed_none"]:
                 privacy_verification = "verified_with_internal_map"
             else:
                 privacy_verification = "empty_internal_map"
@@ -1370,12 +1645,69 @@ def cmd_audit(
         "tag_counts": tag_counts,
         "checked_internal_names": checked_internal_names,
         "checked_internal_prices": checked_internal_prices,
+        "internal_raw_rows": internal_raw_rows,
+        "internal_parsed_rows": internal_parsed_rows,
+        "internal_anomalous_rows": internal_anomalous_rows,
         "errors": errors,
         "warnings": warnings,
     }
 
 
-def _build_json_payload(md_path: Path, audit_summary: dict, *, allow_draft: bool) -> dict:
+def _compute_delivery_state(
+    *,
+    audit_passed: bool,
+    privacy_verification: str,
+    evidence_verification: str,
+    todo_ok: bool,
+    docx_exported: bool,
+) -> dict:
+    """统一交付状态单一真相源：Word 横幅、JSON draft/delivery_tier 与 manifest 全部共用本函数结果。"""
+    privacy_ok = privacy_verification == "verified_with_internal_map"
+    evidence_ok = evidence_verification == "verified_with_evidence_map"
+    missing_artifacts = [] if docx_exported else ["review_docx"]
+
+    if not audit_passed:
+        return {
+            "delivery_tier": "blocked",
+            "is_draft": True,
+            "external_release_ready": False,
+            "missing_artifacts": missing_artifacts,
+            "review_banner": "",
+        }
+    if not privacy_ok or not evidence_ok or not todo_ok:
+        return {
+            "delivery_tier": "internal_review_draft",
+            "is_draft": True,
+            "external_release_ready": False,
+            "missing_artifacts": missing_artifacts,
+            "review_banner": "【内部审阅稿】本文件尚未完成内部对照表、证据对照表或配套待补清单核验，禁止直接对外发布。",
+        }
+    if not docx_exported:
+        return {
+            "delivery_tier": "incomplete_missing_docx",
+            "is_draft": False,
+            "external_release_ready": False,
+            "missing_artifacts": ["review_docx"],
+            "review_banner": "",
+        }
+    return {
+        "delivery_tier": "ready_for_owner_signoff",
+        "is_draft": False,
+        "external_release_ready": True,
+        "missing_artifacts": [],
+        "review_banner": "",
+    }
+
+
+def _build_json_payload(
+    md_path: Path,
+    audit_summary: dict,
+    *,
+    allow_draft: bool,
+    delivery_tier: str | None = None,
+    force_draft: bool | None = None,
+    external_release_ready: bool | None = None,
+) -> dict:
     content = md_path.read_text(encoding="utf-8")
     lines = content.splitlines()
 
@@ -1428,6 +1760,21 @@ def _build_json_payload(md_path: Path, audit_summary: dict, *, allow_draft: bool
                         qa_routing.append({"question": vals[0].strip(), "dimensions": vals[1].strip()})
 
     privacy_verified = audit_summary.get("privacy_verification") == "verified_with_internal_map"
+    if delivery_tier is None:
+        state = _compute_delivery_state(
+            audit_passed=audit_summary["passed"],
+            privacy_verification=audit_summary.get("privacy_verification", "unverified_no_internal_map"),
+            evidence_verification=audit_summary.get("evidence_verification", "unverified_no_evidence_map"),
+            todo_ok=True,
+            docx_exported=True,
+        )
+        delivery_tier = state["delivery_tier"]
+        if force_draft is None:
+            force_draft = state["is_draft"]
+        if external_release_ready is None:
+            external_release_ready = state["external_release_ready"]
+
+    is_draft = bool(force_draft if force_draft is not None else (allow_draft and not audit_summary["passed"]))
     return {
         "schema_version": f"{TOOL_NAME}/v1",
         "tool_version": TOOL_VERSION,
@@ -1435,7 +1782,9 @@ def _build_json_payload(md_path: Path, audit_summary: dict, *, allow_draft: bool
         "generated_at": dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         "source_file": md_path.name,
         "brand_title": brand_title,
-        "draft": bool(allow_draft and not audit_summary["passed"]),
+        "draft": is_draft,
+        "delivery_tier": delivery_tier,
+        "external_release_ready": bool(external_release_ready),
         "dimensions_count": len(dimensions),
         "dimensions": dimensions,
         "qa_routing": qa_routing,
@@ -1464,6 +1813,9 @@ def cmd_export_json(
     evidence_map: Path | None = None,
     source_text: Path | None = None,
     allow_draft: bool = False,
+    delivery_tier: str | None = None,
+    force_draft: bool | None = None,
+    external_release_ready: bool | None = None,
 ) -> dict:
     if not md_path.exists():
         raise FileNotFoundError(f"输入文件不存在: {md_path}")
@@ -1478,12 +1830,21 @@ def cmd_export_json(
             "audit": audit_summary,
         }
 
-    payload = _build_json_payload(md_path, audit_summary, allow_draft=allow_draft)
+    payload = _build_json_payload(
+        md_path,
+        audit_summary,
+        allow_draft=allow_draft,
+        delivery_tier=delivery_tier,
+        force_draft=force_draft,
+        external_release_ready=external_release_ready,
+    )
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
     return {
         "passed": audit_summary["passed"],
         "draft": payload["draft"],
+        "delivery_tier": payload["delivery_tier"],
+        "external_release_ready": payload["external_release_ready"],
         "exported": str(out_path.resolve()),
         "dimensions_count": payload["dimensions_count"],
         "qa_routing_count": len(payload["qa_routing"]),
@@ -1753,9 +2114,12 @@ def cmd_deliver(
     strict: bool = False,
     no_footer: bool = False,
 ) -> dict:
-    """统一四件套安全交付入口：audit -> 校验待补清单 -> export-json/docx -> 四件套统一回读 -> 写入 manifest。"""
+    """统一四件套安全交付入口：归属核对 -> audit -> 待补清单非空与归属校验 -> 三端统一状态导出 -> 四件套回读 -> manifest。"""
     batch_id = dt.datetime.now().strftime("%Y%m%d-%H%M%S-%f")
     stem = md_path.stem
+    md_text = md_path.read_text(encoding="utf-8-sig", errors="replace") if md_path.exists() else ""
+    owner_tokens = _extract_brand_tokens(md_path, md_text)
+
     effective_map = _resolve_effective_internal_map(md_path, internal_map)
     effective_ev = _resolve_effective_evidence_map(md_path, evidence_map)
     effective_src = _resolve_effective_source_text(md_path, source_text)
@@ -1773,16 +2137,27 @@ def cmd_deliver(
         block_reasons.append("定稿未通过合规、证据或脱敏审计")
 
     todo_missing = False
+    todo_ok = False
+    todo_text = ""
     if effective_todo is None or not effective_todo.exists():
         todo_missing = True
         if strict or not allow_missing_todo:
-            block_reasons.append("缺少配套《待补资料清单.md》（若仅临时演练可显式加 --allow-missing-todo）")
+            block_reasons.append("缺少配套且归属当前项目的《待补资料清单.md》（禁止混用其他项目清单）")
+    else:
+        todo_text = effective_todo.read_text(encoding="utf-8-sig", errors="replace")
+        owner_err = _check_project_ownership(effective_todo, todo_text, owner_tokens, "待补资料清单")
+        if owner_err:
+            block_reasons.append(owner_err)
+        elif not _has_substantive_todo_content(todo_text):
+            block_reasons.append("配套《待补资料清单.md》为空或仅含标题，请填写待补事项后再交付")
+        else:
+            todo_ok = True
 
     if strict:
         if audit_res["privacy_verification"] != "verified_with_internal_map":
-            block_reasons.append("--strict 模式要求提供有效内部对照表（或声明确认无未授权敏感项）")
-        if audit_res["evidence_verification"] == "unverified_no_evidence_map":
-            block_reasons.append("--strict 模式要求提供《关键事实证据对照表.md》或原始合并文本 extracted.txt")
+            block_reasons.append("--strict 模式要求提供已填写且无漏读的内部对照表（或明确声明无未授权敏感项）")
+        if audit_res["evidence_verification"] != "verified_with_evidence_map":
+            block_reasons.append("--strict 模式要求提供非空且归属匹配的《关键事实证据对照表.md》（未核对原文不能替代证据表）")
 
     if block_reasons:
         quarantined = _quarantine_previous_outputs(out_dir, stem, batch_id)
@@ -1795,6 +2170,9 @@ def cmd_deliver(
             "block_reasons": block_reasons,
             "quarantined_previous_files": quarantined,
             "artifacts": [],
+            "artifacts_count": 0,
+            "expected_count": 4,
+            "missing_artifacts": [],
         }
         _write_manifest(out_dir, manifest)
         return {
@@ -1809,25 +2187,7 @@ def cmd_deliver(
             "audit": audit_res,
         }
 
-    # 判定交付等级（诚实区分“可交负责人终审”与“仅内部审阅稿”）
-    privacy_ok = audit_res["privacy_verification"] == "verified_with_internal_map"
-    evidence_ok = audit_res["evidence_verification"] in ("verified_with_evidence_map", "source_text_checked")
-    todo_present = not todo_missing
-
-    if privacy_ok and todo_present and evidence_ok:
-        delivery_tier = "ready_for_owner_signoff"
-        external_release_ready = True
-        review_banner = ""
-    elif privacy_ok and todo_present:
-        delivery_tier = "pending_evidence_signoff"
-        external_release_ready = False
-        review_banner = ""
-    else:
-        delivery_tier = "internal_review_draft"
-        external_release_ready = False
-        review_banner = "【内部审阅稿】本文件尚未完成内部对照表或关键事实证据核验，禁止直接对外发布。"
-
-    # 回读复检四件套（先检查待补清单，避免污染新生成成品）
+    # 先回读复检待补清单（使用脱敏报错，绝不向日志写入敏感原值）
     secret_info = (
         _parse_internal_secrets(effective_map)
         if (effective_map and effective_map.exists())
@@ -1835,9 +2195,10 @@ def cmd_deliver(
     )
     readback_errors: list[str] = []
 
+    privacy_ok = audit_res["privacy_verification"] == "verified_with_internal_map"
     todo_verified = False
-    if effective_todo is not None and effective_todo.exists():
-        todo_lines = effective_todo.read_text(encoding="utf-8").splitlines()
+    if todo_ok:
+        todo_lines = todo_text.splitlines()
         for lineno, ln in enumerate(todo_lines, 1):
             if "【内部】" in ln:
                 readback_errors.append(f"待补清单第 {lineno} 行检测到【内部】标记")
@@ -1854,6 +2215,9 @@ def cmd_deliver(
                 "readback_errors": readback_errors,
                 "quarantined_previous_files": quarantined,
                 "artifacts": [],
+                "artifacts_count": 0,
+                "expected_count": 4,
+                "missing_artifacts": [],
             }
             _write_manifest(out_dir, manifest)
             return {
@@ -1869,18 +2233,19 @@ def cmd_deliver(
             }
         todo_verified = privacy_ok
 
+    # 统一预计算 Word / JSON / Manifest 共享的交付状态（先假设 docx 将尝试导出）
+    pre_state = _compute_delivery_state(
+        audit_passed=True,
+        privacy_verification=audit_res["privacy_verification"],
+        evidence_verification=audit_res["evidence_verification"],
+        todo_ok=todo_ok,
+        docx_exported=True,
+    )
+
     out_dir.mkdir(parents=True, exist_ok=True)
     json_path = out_dir / f"{stem}.json"
     docx_path = out_dir / f"{stem}.docx"
 
-    json_res = cmd_export_json(
-        md_path,
-        json_path,
-        internal_map=effective_map,
-        evidence_map=effective_ev,
-        source_text=effective_src,
-        allow_draft=False,
-    )
     docx_exported = False
     docx_res: dict = {}
     docx_skipped_reason = ""
@@ -1893,7 +2258,7 @@ def cmd_deliver(
             source_text=effective_src,
             allow_draft=False,
             no_footer=no_footer,
-            review_banner=review_banner,
+            review_banner=pre_state["review_banner"],
         )
         docx_exported = bool(docx_res.get("exported"))
     except RuntimeError as exc:
@@ -1902,8 +2267,28 @@ def cmd_deliver(
         else:
             raise
 
+    # 根据实际 docx 导出结果计算最终唯一状态，再写 JSON，保证 Word / JSON / Manifest 三端 100% 一致
+    final_state = _compute_delivery_state(
+        audit_passed=True,
+        privacy_verification=audit_res["privacy_verification"],
+        evidence_verification=audit_res["evidence_verification"],
+        todo_ok=todo_ok,
+        docx_exported=docx_exported,
+    )
+    json_res = cmd_export_json(
+        md_path,
+        json_path,
+        internal_map=effective_map,
+        evidence_map=effective_ev,
+        source_text=effective_src,
+        allow_draft=False,
+        delivery_tier=final_state["delivery_tier"],
+        force_draft=final_state["is_draft"],
+        external_release_ready=final_state["external_release_ready"],
+    )
+
     # 回读 Markdown / JSON / Word
-    md_lines = md_path.read_text(encoding="utf-8").splitlines()
+    md_lines = md_path.read_text(encoding="utf-8-sig").splitlines()
     readback_errors.extend(_find_internal_leaks(md_lines, secret_info, label_prefix="定稿MD "))
 
     json_raw = json_path.read_text(encoding="utf-8")
@@ -1932,6 +2317,9 @@ def cmd_deliver(
             "readback_errors": readback_errors,
             "quarantined_previous_files": quarantined,
             "artifacts": [],
+            "artifacts_count": 0,
+            "expected_count": 4,
+            "missing_artifacts": [],
         }
         _write_manifest(out_dir, manifest)
         return {
@@ -1946,10 +2334,14 @@ def cmd_deliver(
             "manifest": str((out_dir / MANIFEST_FILENAME).resolve()),
         }
 
-    # 若定稿/待补清单位于其他目录，复检通过后同步至 out_dir 保证交付目录齐全
-    final_md_path = md_path.resolve()
+    # 另选目录导出时，自动将主稿 .md 与待补清单同步到 out_dir，确保交付目录完整自包含
+    dst_md_path = out_dir / md_path.name
+    if md_path.resolve() != dst_md_path.resolve():
+        shutil.copy2(str(md_path), str(dst_md_path))
+    final_md_path = dst_md_path.resolve()
+
     copied_todo_path = None
-    if effective_todo is not None and effective_todo.exists():
+    if effective_todo is not None and effective_todo.exists() and todo_ok:
         dst_todo = out_dir / effective_todo.name
         if effective_todo.resolve() != dst_todo.resolve():
             shutil.copy2(str(effective_todo), str(dst_todo))
@@ -1964,17 +2356,25 @@ def cmd_deliver(
     if copied_todo_path is not None:
         artifacts.append({"role": "todo_list", "path": str(copied_todo_path), "sha256": _sha256_file(copied_todo_path)})
 
+    missing_artifacts = list(final_state["missing_artifacts"])
+    if not todo_ok and "todo_list" not in missing_artifacts:
+        missing_artifacts.append("todo_list")
+
     readback_verified = privacy_ok and (todo_verified or todo_missing)
     manifest = {
         "batch_id": batch_id,
         "tool_version": TOOL_VERSION,
         "status": "succeeded",
-        "delivery_tier": delivery_tier,
-        "external_release_ready": external_release_ready,
+        "draft": final_state["is_draft"],
+        "delivery_tier": final_state["delivery_tier"],
+        "external_release_ready": final_state["external_release_ready"],
         "privacy_verification": audit_res["privacy_verification"],
         "evidence_verification": audit_res["evidence_verification"],
         "readback_verified": readback_verified,
-        "todo_checked": effective_todo is not None and effective_todo.exists(),
+        "todo_checked": todo_ok,
+        "artifacts_count": len(artifacts),
+        "expected_count": 4,
+        "missing_artifacts": missing_artifacts,
         "artifacts": artifacts,
     }
     mpath = _write_manifest(out_dir, manifest)
@@ -1982,12 +2382,16 @@ def cmd_deliver(
     return {
         "passed": True,
         "batch_id": batch_id,
-        "delivery_tier": delivery_tier,
-        "external_release_ready": external_release_ready,
+        "draft": final_state["is_draft"],
+        "delivery_tier": final_state["delivery_tier"],
+        "external_release_ready": final_state["external_release_ready"],
         "privacy_verification": audit_res["privacy_verification"],
         "evidence_verification": audit_res["evidence_verification"],
         "readback_verified": readback_verified,
-        "todo_checked": effective_todo is not None and effective_todo.exists(),
+        "todo_checked": todo_ok,
+        "artifacts_count": len(artifacts),
+        "expected_count": 4,
+        "missing_artifacts": missing_artifacts,
         "audit": audit_res,
         "json": json_res,
         "docx": docx_res if docx_exported else {"skipped": docx_skipped_reason},
