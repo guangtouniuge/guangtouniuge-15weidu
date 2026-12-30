@@ -1,0 +1,4 @@
+interface:
+  display_name: "光头牛哥 · 企业十五维品牌资产提炼助手"
+  short_description: "将企业资料或填报模板整理为合规脱敏的 15 维品牌事实资产台账，硬审计绑定导出 MD/JSON/Word"
+  default_prompt: "请使用 $guangtouniuge-15weidu 将我提供的企业资料（或填写好的 15 维模板）提炼为合规、脱敏的 15 维品牌事实资产定稿与关键事实证据对照表，运行 scripts/project.py deliver 通过审计与成品回读校验后交付 Markdown、JSON、Word 和待补资料清单。"

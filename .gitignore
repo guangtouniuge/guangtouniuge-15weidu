@@ -1,0 +1,23 @@
+# Python cache
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/
+
+# OS & editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Local private brand outputs (never commit real client materials!)
+workspace/
+output/
+outputs/
+*.env
+.env
+内部/
+资料/
+输出/
