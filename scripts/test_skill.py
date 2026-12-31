@@ -60,6 +60,15 @@ def make_min_xlsx(path: Path, value: str) -> None:
         zf.writestr("xl/worksheets/sheet1.xml", sheet_xml)
 
 
+PASSED_COUNT = 0
+
+
+def record_pass(label: str) -> None:
+    global PASSED_COUNT
+    PASSED_COUNT += 1
+    print(f"PASS {PASSED_COUNT:2d}. {label}")
+
+
 def test_workflow_and_anomalies() -> None:
     sample_text = SAMPLE_MD.read_text(encoding="utf-8")
     sample_todo_text = SAMPLE_TODO.read_text(encoding="utf-8")
@@ -73,8 +82,8 @@ def test_workflow_and_anomalies() -> None:
         assert r.returncode == 0, f"init failed: {r.stderr}"
         assert (ws / "资料").is_dir() and (ws / "内部").is_dir() and (ws / "输出").is_dir()
         meta = json.loads((ws / "内部" / "project.json").read_text(encoding="utf-8"))
-        assert meta["workflow"] == "guangtouniuge-15weidu" and meta["version"] == "2.0.0"
-        print("PASS  1. init (v2.0.0, project_id generated)")
+        assert meta["workflow"] == "guangtouniuge-15weidu" and meta["version"] == "2.1.0"
+        record_pass("init (v2.1.0, project_id generated)")
 
         # 2. extract (.docx / .xlsx / .md)
         docx_in = ws / "资料" / "介绍.docx"
@@ -86,33 +95,33 @@ def test_workflow_and_anomalies() -> None:
         for fp, expected in [(docx_in, "2020年"), (xlsx_in, "9800"), (md_in, "全国线上协同")]:
             er = run_cli("extract", str(fp))
             assert er.returncode == 0 and expected in er.stdout, f"extract {fp.name} failed"
-        print("PASS  2. extract (.docx/.xlsx/.md)")
+        record_pass("extract (.docx/.xlsx/.md)")
 
         # 3. extract-dir
         merged_txt = ws / "内部" / "merged.txt"
         ed = run_cli("extract-dir", str(ws / "资料"), "--out", str(merged_txt))
         assert ed.returncode == 0 and json.loads(ed.stdout)["files_extracted"] == 3
-        print("PASS  3. extract-dir")
+        record_pass("extract-dir")
 
         # 4. audit pass on official example
         au_ok = run_cli("audit", str(SAMPLE_MD))
         assert au_ok.returncode == 0, f"sample audit failed: {au_ok.stdout}"
         au_j = json.loads(au_ok.stdout)
         assert au_j["passed"] is True and au_j["dimensions_found"] == 15 and au_j["qa_routing_count"] >= 8
-        print("PASS  4. audit valid 15-dim example (>=8 qa rows)")
+        record_pass("audit valid 15-dim example (>=8 qa rows)")
 
         # 5. missing dim
         bad_dim = base / "bad-dim.md"
         bad_dim.write_text(sample_text.replace("## 三、资质荣誉", "## 资质说明"), encoding="utf-8")
         assert run_cli("audit", str(bad_dim)).returncode == 1
-        print("PASS  5. audit blocks missing dimension")
+        record_pass("audit blocks missing dimension")
 
         # 6. H3 heading rejected
         bad_h3 = base / "bad-h3.md"
         bad_h3.write_text(sample_text.replace("## 一、企业背景", "### 一、企业背景"), encoding="utf-8")
         r_h3 = run_cli("audit", str(bad_h3))
         assert r_h3.returncode == 1 and "二级标题" in r_h3.stdout
-        print("PASS  6. audit blocks H3 dimension heading")
+        record_pass("audit blocks H3 dimension heading")
 
         # 7. duplicate dim rejected
         bad_dup = base / "bad-dup.md"
@@ -122,7 +131,7 @@ def test_workflow_and_anomalies() -> None:
         )
         r_dup = run_cli("audit", str(bad_dup))
         assert r_dup.returncode == 1 and "重复出现" in r_dup.stdout
-        print("PASS  7. audit blocks duplicate dimension")
+        record_pass("audit blocks duplicate dimension")
 
         # 8. empty dim rejected
         bad_empty = base / "bad-empty.md"
@@ -136,7 +145,7 @@ def test_workflow_and_anomalies() -> None:
         )
         r_empty = run_cli("audit", str(bad_empty))
         assert r_empty.returncode == 1 and "为空" in r_empty.stdout
-        print("PASS  8. audit blocks empty dimension")
+        record_pass("audit blocks empty dimension")
 
         # 9. dim 12 missing independent 适合 column
         bad_d12 = base / "bad-d12.md"
@@ -146,7 +155,7 @@ def test_workflow_and_anomalies() -> None:
         )
         r_d12 = run_cli("audit", str(bad_d12))
         assert r_d12.returncode == 1 and "第十二维" in r_d12.stdout
-        print("PASS  9. audit blocks dim 12 missing 适合 column")
+        record_pass("audit blocks dim 12 missing 适合 column")
 
         # 10. dim 13 pricing without boundary
         bad_d13 = base / "bad-d13.md"
@@ -160,7 +169,7 @@ def test_workflow_and_anomalies() -> None:
         )
         r_d13 = run_cli("audit", str(bad_d13))
         assert r_d13.returncode == 1 and "第十三维" in r_d13.stdout
-        print("PASS 10. audit blocks dim 13 pricing without boundary")
+        record_pass("audit blocks dim 13 pricing without boundary")
 
         # 11. QA routing empty / < 8 rows
         bad_qa = base / "bad-qa.md"
@@ -174,7 +183,7 @@ def test_workflow_and_anomalies() -> None:
         )
         r_qa = run_cli("audit", str(bad_qa))
         assert r_qa.returncode == 1 and "问题 → 资产调用表" in r_qa.stdout
-        print("PASS 11. audit blocks empty QA routing table")
+        record_pass("audit blocks empty QA routing table")
 
         # 12. missing all source tags
         bad_tags = base / "bad-tags.md"
@@ -184,7 +193,7 @@ def test_workflow_and_anomalies() -> None:
         )
         r_tags = run_cli("audit", str(bad_tags))
         assert r_tags.returncode == 1 and "来源分级标签" in r_tags.stdout
-        print("PASS 12. audit blocks document with zero source tags")
+        record_pass("audit blocks document with zero source tags")
 
         # 13. same line negation + affirmative promise caught; pure negation allowed
         bad_mixed = base / "bad-mixed.md"
@@ -208,7 +217,7 @@ def test_workflow_and_anomalies() -> None:
         )
         r_neg = run_cli("audit", str(ok_neg))
         assert r_neg.returncode == 0, f"pure negation should NOT be false-positive: {r_neg.stdout}"
-        print("PASS 13. clause-level negation catches mixed promise & avoids false positive")
+        record_pass("clause-level negation catches mixed promise & avoids false positive")
 
         # 14. internal client name + bottom price leak blocked by auto-discovered internal map
         imap = ws / "内部" / "内部_客户与项目对照表_严禁入生成系统.md"
@@ -244,7 +253,7 @@ def test_workflow_and_anomalies() -> None:
         assert "虚拟保密测试甲方有限公司" not in r_leak.stdout
         assert "3200元" not in r_leak.stdout
         assert "【内部】" in r_leak.stdout
-        print("PASS 14. auto internal-map catches name & bottom-price leak (redacted logs)")
+        record_pass("auto internal-map catches name & bottom-price leak (redacted logs)")
 
         # 15. gated export-json & export-docx refuse failed doc
         blocked_json = ws / "输出" / "blocked.json"
@@ -253,7 +262,7 @@ def test_workflow_and_anomalies() -> None:
         assert rj.returncode == 1 and not blocked_json.exists()
         rd = run_cli("export-docx", str(bad_out_md), str(blocked_docx))
         assert rd.returncode == 1 and not blocked_docx.exists()
-        print("PASS 15. gated export-json & export-docx block failed docs")
+        record_pass("gated export-json & export-docx block failed docs")
 
         # 16. deliver end-to-end --strict (clean 4-file + evidence map + readback + manifest)
         clean_md = ws / "输出" / "星河智造_品牌事实资产_定稿.md"
@@ -291,13 +300,14 @@ def test_workflow_and_anomalies() -> None:
         dv_j = json.loads(dv.stdout)
         assert dv_j["passed"] is True and dv_j["readback_verified"] is True
         assert dv_j["delivery_tier"] == "ready_for_owner_signoff"
-        assert dv_j["external_release_ready"] is True
+        assert dv_j["ready_for_owner_review"] is True
+        assert dv_j["external_release_ready"] is False  # 未经负责人批准前始终为 False
         j_out = deliv_dir / f"{clean_md.stem}.json"
         m_out = deliv_dir / "delivery_manifest.json"
         assert j_out.exists() and m_out.exists() and (deliv_dir / clean_todo.name).exists()
         manifest = json.loads(m_out.read_text(encoding="utf-8"))
         assert manifest["status"] == "succeeded" and len(manifest["artifacts"]) >= 3
-        print("PASS 16. deliver --strict end-to-end + 4-file readback + manifest")
+        record_pass("deliver --strict end-to-end + 4-file readback + manifest")
 
         # 17. export-docx default footer vs --no-footer
         try:
@@ -313,7 +323,7 @@ def test_workflow_and_anomalies() -> None:
             assert rn.returncode == 0
             doc2_text = "\n".join(p.text for p in docx.Document(str(nf_out)).paragraphs)
             assert "光头牛哥粉丝群" not in doc2_text
-            print("PASS 17. export-docx default footer + --no-footer")
+            record_pass("export-docx default footer + --no-footer")
         except ImportError:
             print("SKIP 17. export-docx (python-docx not installed)")
 
@@ -328,7 +338,7 @@ def test_workflow_and_anomalies() -> None:
         )
         rw = run_cli("audit", str(bad_dup_price))
         assert rw.returncode == 1 and "报价冲突" in rw.stdout, rw.stdout
-        print("PASS 18. dim 13 duplicate tier conflicting price hard blocked")
+        record_pass("dim 13 duplicate tier conflicting price hard blocked")
 
         # 19. source-text (extracted.txt) checks unbacked headcount & unreleased feature without evidence map
         src_txt = base / "src-extracted.txt"
@@ -348,7 +358,7 @@ def test_workflow_and_anomalies() -> None:
         )
         rslv = run_cli("audit", str(bad_src_live), "--source-text", str(src_txt))
         assert rslv.returncode == 1 and "AI自动质检模块" in rslv.stdout, rslv.stdout
-        print("PASS 19. source-text cross-checks unbacked headcount & unreleased feature")
+        record_pass("source-text cross-checks unbacked headcount & unreleased feature")
 
         # 20. natural negation ("我们无法保证排名" / "不能保证首页") allowed; contrast ("无法保证排名，但保证首页") blocked
         ok_nat_neg = base / "ok-nat-neg.md"
@@ -372,7 +382,7 @@ def test_workflow_and_anomalies() -> None:
         )
         rbc = run_cli("audit", str(bad_contrast))
         assert rbc.returncode == 1 and "保证首页" in rbc.stdout, rbc.stdout
-        print("PASS 20. natural negation allowed & contrast promise blocked")
+        record_pass("natural negation allowed & contrast promise blocked")
 
         # 21. dim 13 only "不包含税费" must NOT pass as having include boundary
         bad_only_excl = base / "bad-only-excl.md"
@@ -386,7 +396,7 @@ def test_workflow_and_anomalies() -> None:
         )
         rboe = run_cli("audit", str(bad_only_excl))
         assert rboe.returncode == 1 and "包含/涵盖/含" in rboe.stdout, rboe.stdout
-        print("PASS 21. dim 13 '不包含' no longer falsely satisfies include boundary")
+        record_pass("dim 13 '不包含' no longer falsely satisfies include boundary")
 
         # 22. cross-chapter pricing conflict (dim 7 vs dim 13) + deprecated evidence price blocked
         bad_cross_price = base / "bad-cross-price.md"
@@ -410,7 +420,7 @@ def test_workflow_and_anomalies() -> None:
         )
         rop = run_cli("audit", str(bad_old_price), "--evidence-map", str(evmap))
         assert rop.returncode == 1 and "已停用/旧报价" in rop.stdout, rop.stdout
-        print("PASS 22. cross-chapter price conflict & deprecated evidence price blocked")
+        record_pass("cross-chapter price conflict & deprecated evidence price blocked")
 
         # 23. normalized bottom price leak (3,200 元 / ¥3,200.00 / 0.32万元) blocked; 3200平方米 safe
         for variant, should_block in [
@@ -429,7 +439,7 @@ def test_workflow_and_anomalies() -> None:
                 assert rpv.returncode == 1 and "受保护底价" in rpv.stdout and "3200" not in rpv.stdout and "3,200" not in rpv.stdout, f"expected redacted block for {variant}: {rpv.stdout}"
             else:
                 assert rpv.returncode == 0, f"unexpected block for {variant}: {rpv.stdout}"
-        print("PASS 23. normalized bottom-price leak catches variants & spares non-price area")
+        record_pass("normalized bottom-price leak catches variants & spares non-price area")
 
         # 24. anti-hallucination: unbacked headcount & planned-as-live blocked; verified & qualified allowed
         bad_hc = base / "星河智造_bad-hc.md"
@@ -463,7 +473,7 @@ def test_workflow_and_anomalies() -> None:
         )
         rop_ok = run_cli("audit", str(ok_plan), "--evidence-map", str(full_ev))
         assert rop_ok.returncode == 0, f"qualified planned feature should pass: {rop_ok.stdout}"
-        print("PASS 24. evidence-bound headcount & planned-as-live checks work accurately")
+        record_pass("evidence-bound headcount & planned-as-live checks work accurately")
 
         # 25. QA routing 8 duplicate questions & invalid dim ref (第99维 / 十六) blocked
         dup_rows = "\n".join(f"| 苏州视觉检测哪家好？ | 一、五 |" for _ in range(8))
@@ -486,7 +496,7 @@ def test_workflow_and_anomalies() -> None:
         )
         rq99 = run_cli("audit", str(bad_qa_99))
         assert rq99.returncode == 1 and "不存在的维度编号" in rq99.stdout, rq99.stdout
-        print("PASS 25. QA dedup & invalid dimension ref (第99维/十六) blocked")
+        record_pass("QA dedup & invalid dimension ref (第99维/十六) blocked")
 
         # 26. todo list leaking client name / bottom price blocked; missing todo blocked
         leak_todo = ws / "输出" / "星河智造_待补资料清单_泄露.md"
@@ -508,7 +518,7 @@ def test_workflow_and_anomalies() -> None:
             str(base / "td-miss-out"),
         )
         assert r_td_miss.returncode == 1 and "待补资料清单" in r_td_miss.stdout, r_td_miss.stdout
-        print("PASS 26. 4-file todo-list leak & missing todo list both blocked")
+        record_pass("4-file todo-list leak & missing todo list both blocked")
 
         # 27. missing internal map -> unverified_no_internal_map + readback_verified=False + Word & JSON BOTH draft=True
         no_imap_out = base / "no-imap-out"
@@ -540,7 +550,7 @@ def test_workflow_and_anomalies() -> None:
             "--strict",
         )
         assert r_strict_fail.returncode == 1 and "--strict" in r_strict_fail.stdout, r_strict_fail.stdout
-        print("PASS 27. unverified internal-map unified draft across Word/JSON/manifest + --strict enforced")
+        record_pass("unverified internal-map unified draft across Word/JSON/manifest + --strict enforced")
 
         # 28. failed re-delivery quarantines stale .json/.docx into .stale_history/<batch_id>/
         stale_dir = base / "stale-test"
@@ -578,10 +588,10 @@ def test_workflow_and_anomalies() -> None:
         assert len(q_files) >= 1 and all(".stale_history" in q for q in q_files)
         m2 = json.loads((stale_dir / "delivery_manifest.json").read_text(encoding="utf-8"))
         assert m2["status"] == "blocked" and m2["artifacts"] == []
-        print("PASS 28. failed re-delivery quarantines stale outputs into .stale_history")
+        record_pass("failed re-delivery quarantines stale outputs into .stale_history")
 
         # 30. multi-client table with '底价仅供内部' remark & '底价2967元' still parses ALL 2 clients
-        imap2 = ws / "内部" / "multi-client.md"
+        imap2 = ws / "内部" / "星河智造_内部客户对照表.md"
         imap2.write_text(
             "| 编号 | 真实名称 | 对外称谓 | 行业 | 底价 | 备注 |\n"
             "| --- | --- | --- | --- | --- | --- |\n"
@@ -596,13 +606,15 @@ def test_workflow_and_anomalies() -> None:
         bad_mc.write_text(sample_text.replace("## 二、规模与资源", "## 二、规模与资源\n涉及虚拟乙厂测试。\n"), encoding="utf-8")
         r_mc_bad = run_cli("audit", str(bad_mc), "--internal-map", str(imap2))
         assert r_mc_bad.returncode == 1 and "[C02]" in r_mc_bad.stdout and "虚拟乙厂测试" not in r_mc_bad.stdout
-        print("PASS 30. multi-client table parses 2/2 clients even with '底价仅供内部' remark")
+        record_pass("multi-client table parses 2/2 clients even with '底价仅供内部' remark")
 
         # 31. unfilled internal map template blocked
-        tpl_imap = ROOT / "templates" / "内部_客户与项目对照表_模板.md"
-        r_tpl = run_cli("audit", str(clean_md), "--internal-map", str(tpl_imap))
+        tpl_imap_src = ROOT / "templates" / "内部_客户与项目对照表_模板.md"
+        tpl_imap_copy = base / "内部_客户与项目对照表_严禁入生成系统.md"
+        tpl_imap_copy.write_text(tpl_imap_src.read_text(encoding="utf-8").replace("项目编号：PRJ-DEMO-001", ""), encoding="utf-8")
+        r_tpl = run_cli("audit", str(clean_md), "--internal-map", str(tpl_imap_copy))
         assert r_tpl.returncode == 1 and "模板占位内容" in r_tpl.stdout
-        print("PASS 31. unfilled internal map template rejected")
+        record_pass("unfilled internal map template rejected")
 
         # 32. cross-project todo list rejected (both auto-discover in isolated dir & explicit --todo-file)
         iso_src = base / "iso-cross-src"
@@ -619,7 +631,7 @@ def test_workflow_and_anomalies() -> None:
             "deliver", str(iso_md), str(cross_dir), "--internal-map", str(imap), "--evidence-map", str(full_ev), "--todo-file", str(other_todo)
         )
         assert r_cp_exp.returncode == 1 and "归属不匹配" in r_cp_exp.stdout
-        print("PASS 32. cross-project todo list blocked (auto & explicit)")
+        record_pass("cross-project todo list blocked (auto & explicit)")
 
         # 33. empty evidence map & empty todo list blocked
         empty_ev = base / "empty-ev.md"
@@ -630,7 +642,7 @@ def test_workflow_and_anomalies() -> None:
         empty_td.write_text("   \n", encoding="utf-8")
         r_et = run_cli("deliver", str(clean_md), str(base / "empty-td-out"), "--internal-map", str(imap), "--evidence-map", str(evmap), "--todo-file", str(empty_td))
         assert r_et.returncode == 1 and "为空" in r_et.stdout
-        print("PASS 33. empty evidence map & empty todo list rejected")
+        record_pass("empty evidence map & empty todo list rejected")
 
         # 34. price 6800元 cannot verify 6800人; unbacked new price 9800元 blocked
         strict_ev = base / "星河智造_关键事实证据对照表.md"
@@ -656,7 +668,7 @@ def test_workflow_and_anomalies() -> None:
         )
         r_9800 = run_cli("audit", str(md_9800), "--evidence-map", str(strict_ev))
         assert r_9800.returncode == 1 and "9800元" in r_9800.stdout
-        print("PASS 34. price number cannot verify headcount & unbacked new price blocked")
+        record_pass("price number cannot verify headcount & unbacked new price blocked")
 
         # 35. fabricated case metric (83%) & region overreach (全国上门) blocked
         md_83 = base / "星河智造_83pct.md"
@@ -668,7 +680,7 @@ def test_workflow_and_anomalies() -> None:
         md_reg.write_text(sample_text.replace("## 十五、地域与服务覆盖", "## 十五、地域与服务覆盖\n支持全国上门调试。【公司】\n"), encoding="utf-8")
         r_reg = run_cli("audit", str(md_reg), "--evidence-map", str(strict_ev))
         assert r_reg.returncode == 1 and "第十五维" in r_reg.stdout
-        print("PASS 35. fabricated case percentage & region overreach blocked")
+        record_pass("fabricated case percentage & region overreach blocked")
 
         # 37. mutually exclusive evidence status (待确认 / 未确认 / 未经核实，不采信)
         bad_ev_status = base / "星河智造_待确认证据.md"
@@ -681,7 +693,7 @@ def test_workflow_and_anomalies() -> None:
         md_638 = base / "星河智造_638人.md"
         md_638.write_text(sample_text.replace("## 二、规模与资源", "## 二、规模与资源\n在册员工638人。【公司】\n"), encoding="utf-8")
         assert run_cli("audit", str(md_638), "--evidence-map", str(bad_ev_status)).returncode == 1
-        print("PASS 37. mutually exclusive status rejects 待确认/未经核实，不采信")
+        record_pass("mutually exclusive status rejects 待确认/未经核实，不采信")
 
         # 38. filename-renamed cross-project todo & substring brand (星河智造租赁) rejected
         fake_same_td = base / "iso38" / "星河智造_待补资料清单.md"
@@ -694,7 +706,7 @@ def test_workflow_and_anomalies() -> None:
         sub_td.write_text("# 星河智造租赁 · 待补资料清单\n| P0 | 待补 |\n", encoding="utf-8")
         r38b = run_cli("deliver", str(clean_md), str(base / "out38b"), "--internal-map", str(imap), "--evidence-map", str(full_ev), "--todo-file", str(sub_td))
         assert r38b.returncode == 1 and "归属不匹配" in r38b.stdout
-        print("PASS 38. renamed cross-project todo & substring brand mismatch blocked")
+        record_pass("renamed cross-project todo & substring brand mismatch blocked")
 
         # 39. cross-city onsite claim (杭州到厂) & billing unit change (每年固定年费) rejected
         md_hz = base / "星河智造_杭州到厂.md"
@@ -710,7 +722,7 @@ def test_workflow_and_anomalies() -> None:
             encoding="utf-8",
         )
         assert run_cli("audit", str(md_yr), "--evidence-map", str(strict_ev)).returncode == 1
-        print("PASS 39. cross-city onsite (杭州到厂) & billing unit swap (年费) blocked")
+        record_pass("cross-city onsite (杭州到厂) & billing unit swap (年费) blocked")
 
         # 40. quantified effect in advantage dim (九) & QA price-to-founder mismatch blocked
         md_adv_83 = base / "星河智造_优势83.md"
@@ -719,7 +731,7 @@ def test_workflow_and_anomalies() -> None:
         md_qa_wrong = base / "星河智造_qa错配.md"
         md_qa_wrong.write_text(sample_text.replace("| 视觉外观检测机一般多少钱一台 | 七、十三、十四 |", "| 视觉外观检测机一般多少钱一台 | 四 |"), encoding="utf-8")
         assert run_cli("audit", str(md_qa_wrong)).returncode == 1
-        print("PASS 40. effect claim in dim 9 & QA price->founder mismatch blocked")
+        record_pass("effect claim in dim 9 & QA price->founder mismatch blocked")
 
         # 41. QA pointing solely to all-pending dim blocked
         md_all_pend = base / "星河智造_全待补问答.md"
@@ -732,7 +744,7 @@ def test_workflow_and_anomalies() -> None:
             encoding="utf-8",
         )
         assert run_cli("audit", str(md_all_pend)).returncode == 1
-        print("PASS 41. QA pointing solely to all-pending dimension blocked")
+        record_pass("QA pointing solely to all-pending dimension blocked")
 
         # 42. schema v2: fact_cards, entity_relations, ai_writing_pack, non-empty dim tags
         shipped_json = json.loads((ROOT / "examples" / "星河智造_品牌事实资产_定稿.json").read_text(encoding="utf-8"))
@@ -741,13 +753,13 @@ def test_workflow_and_anomalies() -> None:
         assert len(shipped_json["fact_cards"]) >= 6 and len(shipped_json["entity_relations"]) >= 2
         assert all(len(d["tags"]) > 0 for d in shipped_json["dimensions"]), [d["dim_no"] for d in shipped_json["dimensions"] if not d["tags"]]
         assert len(shipped_json["ai_writing_pack"]["qa_answers"]) >= 8
-        print("PASS 42. schema v2 fact_cards / entity_relations / ai_writing_pack / 15-dim non-empty tags")
+        record_pass("schema v2 fact_cards / entity_relations / ai_writing_pack / 15-dim non-empty tags")
 
         # 43. Word fixed table layout gate (w:tblLayout fixed + dxa, zero noWrap)
         with zipfile.ZipFile(ROOT / "examples" / "星河智造_品牌事实资产_定稿.docx") as zf:
             dxml = zf.read("word/document.xml").decode("utf-8")
         assert 'w:tblLayout w:type="fixed"' in dxml and 'w:type="dxa"' in dxml and "w:noWrap" not in dxml
-        print("PASS 43. Word fixed table layout (dxa + no w:noWrap)")
+        record_pass("Word fixed table layout (dxa + no w:noWrap)")
 
         # 44. shipped full rerun demo folder passes --strict end-to-end
         demo_imap = ROOT / "examples" / "星河智造_完整复跑示范" / "内部" / "内部_客户与项目对照表_严禁入生成系统.md"
@@ -765,14 +777,76 @@ def test_workflow_and_anomalies() -> None:
             "--strict",
         )
         assert r44.returncode == 0 and json.loads(r44.stdout)["delivery_tier"] == "ready_for_owner_signoff", r44.stdout
-        print("PASS 44. shipped 星河智造_完整复跑示范 passes --strict end-to-end")
+        assert json.loads(r44.stdout)["external_release_ready"] is False
+        record_pass("shipped 星河智造_完整复跑示范 passes --strict end-to-end")
+
+        # v2.1.0 regression: wrong project_id on internal client map blocked
+        pid_md = base / "星河智造_pid.md"
+        pid_md.write_text(sample_text + "\n项目编号：PRJ-A\n", encoding="utf-8")
+        pid_imap = base / "内部_客户与项目对照表_严禁入生成系统.md"
+        pid_imap.write_text("项目编号：PRJ-B\n| 编号 | 真实名称 | 对外称谓 | 行业 | 底价 | 备注 |\n| --- | --- | --- | --- | --- | --- |\n| C01 | 虚拟乙厂 | 某企业 | 制造 | 3100元 | 未授权 |\n", encoding="utf-8")
+        r_pid_im = run_cli("audit", str(pid_md), "--internal-map", str(pid_imap))
+        assert r_pid_im.returncode == 1 and "project_mismatch_internal_map" in r_pid_im.stdout
+        record_pass("internal client map with mismatched project_id blocked")
+
+        # v2.1.0 regression: F99, dup fact id, F06b suffix, stale repriced QA, 48h arrival promise, QA 83%
+        md_f99 = base / "星河智造_f99.md"
+        md_f99.write_text(sample_text.replace("F01、F03、F04", "F01、F03、F99"), encoding="utf-8")
+        assert run_cli("audit", str(md_f99), "--internal-map", str(demo_imap), "--evidence-map", str(demo_ev)).returncode == 1
+        md_dup_fc = base / "星河智造_dup_fc.md"
+        md_dup_fc.write_text(sample_text.replace("| F07 | 长三角", "| F06 | 长三角"), encoding="utf-8")
+        assert run_cli("audit", str(md_dup_fc), "--internal-map", str(demo_imap), "--evidence-map", str(demo_ev)).returncode == 1
+        md_f06b = base / "星河智造_f06b.md"
+        md_f06b.write_text(sample_text.replace("| F06 | 现场调试", "| F06b | 现场调试").replace("| F06 | 编辑建议", "| F06b | 编辑建议"), encoding="utf-8")
+        r_f06b = run_cli("export-json", str(md_f06b), str(base / "f06b.json"), "--internal-map", str(demo_imap), "--evidence-map", str(demo_ev))
+        assert r_f06b.returncode == 0
+        jf06b = json.loads((base / "f06b.json").read_text(encoding="utf-8"))
+        assert "F06b" in jf06b["ai_writing_pack"]["qa_answers"][-1]["fact_ids"]
+        a_part, b_part = sample_text.split("## 问题 → 资产调用表")
+        md_reprice = base / "星河智造_reprice.md"
+        md_reprice.write_text(a_part.replace("9.8 万", "10.8 万") + "## 问题 → 资产调用表" + b_part, encoding="utf-8")
+        ev_reprice = base / "星河智造_ev_reprice.md"
+        ev_reprice.write_text(demo_ev.read_text(encoding="utf-8").replace("9.8 万", "10.8 万"), encoding="utf-8")
+        assert run_cli("audit", str(md_reprice), "--internal-map", str(demo_imap), "--evidence-map", str(ev_reprice)).returncode == 1
+        md_arr = base / "星河智造_arr.md"
+        md_arr.write_text(sample_text.replace("48 小时内安排现场支持。", "承诺48小时必到厂。"), encoding="utf-8")
+        assert run_cli("audit", str(md_arr), "--internal-map", str(demo_imap), "--evidence-map", str(demo_ev)).returncode == 1
+        record_pass("fact-QA joint audit (F99, dup id, F06b suffix, stale reprice, 48h promise)")
+
+        # v2.1.0 regression: expired historical headcount, quarter/time billing, reversed region order
+        exp_ev = base / "星河智造_过期证据.md"
+        exp_ev.write_text(
+            "| 事实编号 | 事实类别 | 关键事实/原说法 | 核验状态 | 原始文件与位置 | 版本日期 | 裁决结论 |\n"
+            "| --- | --- | --- | --- | --- | --- | --- |\n"
+            "| F01 | 团队规模 | 在册员工638人 | 已过期 | 历史数据.html | 2023-01-01 | 当年已核实，仅存档 |\n"
+            "| F02 | 报价口径 | 基础包6800元/项目 | 已核实 | 报价表.xlsx | 2026-12-20 | 采信 |\n"
+            "| F03 | 地域服务 | 现场服务仅限苏州 | 已核实 | 确认书.docx | 2026-12-20 | 远程协助 |\n",
+            encoding="utf-8",
+        )
+        assert run_cli("audit", str(md_638), "--evidence-map", str(exp_ev)).returncode == 1
+        md_qtr = base / "星河智造_季费.md"
+        md_qtr.write_text(re.sub(r"## 十三、价格与合作模式[\s\S]*?## 十四、服务与交付保障", "## 十三、价格与合作模式\n| 档位 | 按季度收取 | 边界 |\n| --- | --- | --- |\n| 基础包 | 6800元 | 含台账；不含差旅 |\n\n## 十四、服务与交付保障", sample_text), encoding="utf-8")
+        assert run_cli("audit", str(md_qtr), "--evidence-map", str(exp_ev)).returncode == 1
+        md_tz = base / "星河智造_泰州.md"
+        md_tz.write_text(sample_text.replace("研发与装配基地位于江苏省苏州市吴中区", "可以到泰州的工厂做现场清点"), encoding="utf-8")
+        assert run_cli("audit", str(md_tz), "--evidence-map", str(exp_ev)).returncode == 1
+        record_pass("expired headcount, quarter billing swap & reversed-order cross-city blocked")
+
+        # v2.1.0: complete personal-brand lawyer demo passes --strict
+        lw_md = ROOT / "examples" / "林致远律师_个人专业服务示范.md"
+        lw_imap = ROOT / "examples" / "林致远律师_个人专业服务示范" / "内部" / "内部_客户与项目对照表_严禁入生成系统.md"
+        lw_ev = ROOT / "examples" / "林致远律师_个人专业服务示范" / "内部" / "林致远律师_关键事实证据对照表.md"
+        lw_td = ROOT / "examples" / "林致远律师_个人专业服务示范" / "林致远律师_待补资料清单.md"
+        r_lw = run_cli("deliver", str(lw_md), str(base / "lawyer-strict-out"), "--internal-map", str(lw_imap), "--evidence-map", str(lw_ev), "--todo-file", str(lw_td), "--strict")
+        assert r_lw.returncode == 0 and json.loads(r_lw.stdout)["external_release_ready"] is False, r_lw.stdout
+        record_pass("shipped 林致远律师 personal-brand demo passes --strict end-to-end")
 
         # 45. privacy check verified separately below
 
         # 29. explicit missing todo list doesn't leak old cross-dir manifest
         m_cp = json.loads((cross_dir / "delivery_manifest.json").read_text(encoding="utf-8"))
         assert m_cp["status"] == "blocked" and m_cp["artifacts"] == []
-        print("PASS 29. blocked cross-project delivery leaves clean blocked manifest")
+        record_pass("blocked cross-project delivery leaves clean blocked manifest")
 
 
 def _extract_docx_text(path: Path) -> str:
@@ -829,7 +903,7 @@ def test_open_source_privacy_scan(extra_blocklist: list[str]) -> None:
                 hits.append(f"{rel}: matched external blocklist item")
 
     assert not hits, "Open-source privacy scan failed:\n" + "\n".join(hits)
-    print("PASS 45. open-source privacy scan (incl. self & .docx, 0 leaks)")
+    record_pass("open-source privacy scan (incl. self & .docx, 0 leaks)")
 
 
 if __name__ == "__main__":
@@ -843,4 +917,4 @@ if __name__ == "__main__":
 
     test_workflow_and_anomalies()
     test_open_source_privacy_scan(extra)
-    print("\nALL 45 CHECKS PASSED!")
+    print(f"\nALL {PASSED_COUNT} CHECKS PASSED!")

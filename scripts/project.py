@@ -30,7 +30,7 @@ from xml.etree import ElementTree as ET
 
 TOOL_NAME = "guangtouniuge-15weidu"
 TOOL_DISPLAY_NAME = "光头牛哥 · 企业十五维品牌资产提炼助手"
-TOOL_VERSION = "2.0.0"
+TOOL_VERSION = "2.1.0"
 INTERNAL_MAP_FILENAME = "内部_客户与项目对照表_严禁入生成系统.md"
 MANIFEST_FILENAME = "delivery_manifest.json"
 STALE_HISTORY_DIR = ".stale_history"
@@ -170,13 +170,28 @@ UNRELEASED_STATUS_PAT = re.compile(
     r"待补|待确认|未确认|未经核实|未核实|不采信|不予采信|不采用|无依据|"
     r"规划中|未上线|尚未上线|暂未上线|未正式上线|开发中|内测|"
     r"申请中|审核中|未获批|未开通|尚未开通|筹备中|"
-    r"已停用|已作废|停用|作废|旧版|禁用|暂无"
+    r"已停用|已作废|停用|作废|旧版|禁用|暂无|"
+    r"已过期|过期|已失效|失效|不再有效|有效期已过|仅存档|历史存档"
 )
 VERIFIED_STATUS_PAT = re.compile(
     r"(?<![未不待无])(?:已核实|已确认|核实通过|采信|采用|确认有效|有效)"
 )
 BILLING_UNIT_YEAR_PAT = re.compile(r"每年|年费|按年|／年|/年")
-BILLING_UNIT_MONTH_PAT = re.compile(r"每月|月费|按月|／月|/月")
+BILLING_UNIT_MONTH_PAT = re.compile(r"每月|月费|按月|／月|/月|月租")
+BILLING_UNIT_QUARTER_PAT = re.compile(r"每季|每季度|季费|按季|按季度|／季|/季")
+BILLING_UNIT_TIME_PAT = re.compile(r"按次|每次|单次收费|／次|/次")
+BILLING_UNIT_PROJECT_PAT = re.compile(r"按项目|每项目|／项目|/项目|项目制")
+BILLING_UNIT_DEVICE_PAT = re.compile(r"／台|/台|／套|/套|每台|每套")
+FACT_ID_PAT = re.compile(r"\bF\d+[A-Za-z]?\b")
+GENERIC_LOC_NOISE = {
+    "本地", "当地", "工厂", "客户", "现场", "企业", "公司", "园区", "项目", "对方",
+    "指定", "约定", "合同", "我们", "贵司", "所有", "全国", "其他", "其它", "不同",
+    "各家", "外地", "异地", "城市", "省份", "地区", "区域", "附近", "国内", "省内",
+    "长三角", "珠三角", "华东", "华南", "华北", "西南", "西北", "东北",
+}
+STRICT_ARRIVAL_PROMISE_PAT = re.compile(
+    r"(?:承诺|保证|确保|一定|必须|肯定)\s*\d*\s*(?:小时|天|日)?\s*(?:内)?\s*(?:必)?(?:到厂|到场|上门)|必到厂|必上门"
+)
 COMMON_CN_LOCATIONS = (
     "北京", "上海", "天津", "重庆", "广州", "深圳", "杭州", "南京", "苏州", "宁波",
     "无锡", "常州", "合肥", "郑州", "长沙", "武汉", "成都", "西安", "济南", "青岛",
@@ -231,6 +246,113 @@ FEATURE_ANCHOR_NOISE = {
     "该功能",
     "本项目",
 }
+
+
+def _extract_billing_units(text: str) -> set[str]:
+    units: set[str] = set()
+    if BILLING_UNIT_YEAR_PAT.search(text):
+        units.add("per_year")
+    if BILLING_UNIT_MONTH_PAT.search(text):
+        units.add("per_month")
+    if BILLING_UNIT_QUARTER_PAT.search(text):
+        units.add("per_quarter")
+    if BILLING_UNIT_TIME_PAT.search(text):
+        units.add("per_time")
+    if BILLING_UNIT_PROJECT_PAT.search(text):
+        units.add("per_project")
+    if BILLING_UNIT_DEVICE_PAT.search(text):
+        units.add("per_unit")
+    return units
+
+
+def _parse_fact_cards(lines: list[str]) -> tuple[list[dict], list[str]]:
+    """解析 ## 可复用事实卡 章节，返回 (cards, duplicate_ids)。支持 F01 / F04b / F06b。"""
+    cards: list[dict] = []
+    seen_ids: set[str] = set()
+    dup_ids: list[str] = []
+    sections = _split_h2_sections(lines)
+    for heading, _, body_lines in sections:
+        if not re.match(r"^可复用事实卡", heading):
+            continue
+        for tb in _parse_markdown_tables(body_lines):
+            for r in tb["rows"]:
+                vals = [str(v).strip() for v in r.values()]
+                if len(vals) < 2:
+                    continue
+                m_id = FACT_ID_PAT.search(vals[0])
+                if not m_id:
+                    continue
+                fid = m_id.group(0)
+                if fid in seen_ids:
+                    dup_ids.append(fid)
+                    continue
+                seen_ids.add(fid)
+                content = vals[1]
+                source_tier = vals[2] if len(vals) > 2 else ""
+                boundary = vals[3] if len(vals) > 3 else ""
+                cadence = vals[4] if len(vals) > 4 else "变更即复核"
+                is_usable = not bool(
+                    re.search(
+                        r"待补|【待补】|已过期|过期|已失效|失效|不再有效|已停用|已作废|未核实|未经核实|不采信|不予采信|规划中|未上线",
+                        source_tier,
+                    )
+                )
+                cards.append(
+                    {
+                        "fact_id": fid,
+                        "content": content,
+                        "source_tier": source_tier,
+                        "boundary": boundary,
+                        "review_cadence": cadence,
+                        "is_usable": is_usable,
+                    }
+                )
+    return cards, dup_ids
+
+
+def _extract_region_limits(evidence_entries: list[dict]) -> tuple[bool, set[str]]:
+    """同时支持正反语序（仅限苏州现场 / 现场服务仅限苏州）提取允许现场城市集合。"""
+    has_local_only = False
+    allowed: set[str] = set()
+    for ev in evidence_entries:
+        if not (ev["is_verified"] and ev["is_region_evidence"]):
+            continue
+        txt = ev["fact"]
+        m_lim = re.search(r"(?:仅限|仅在|限)([^，,。；;]{1,14}?)(?:提供)?(?:现场|上门|到场|到厂)", txt)
+        if not m_lim:
+            m_lim = re.search(r"(?:现场|上门|到场|到厂)(?:服务)?(?:仅限|仅在|限)([^，,。；;]{1,14})", txt)
+        if m_lim:
+            has_local_only = True
+            seg = m_lim.group(1)
+            for loc in COMMON_CN_LOCATIONS:
+                if loc in seg:
+                    allowed.add(loc)
+            # 兜底提取不在内置城市表中的地名
+            for gm in re.finditer(r"([\u4e00-\u9fa5]{2,4}?)(?:市|区|县)?$", seg.strip()):
+                g = gm.group(1).strip()
+                if g and g not in GENERIC_LOC_NOISE:
+                    allowed.add(g)
+    return has_local_only, allowed
+
+
+def _detect_disallowed_onsite_location(clause: str, allowed_cities: set[str]) -> str | None:
+    """在确认包含现场/到厂语义的非否定分句中，识别是否出现超出允许范围的异地城市。"""
+    if not allowed_cities:
+        return None
+    for loc in COMMON_CN_LOCATIONS:
+        if loc in clause and loc not in allowed_cities:
+            # 放行如 “江苏省苏州市”：若同句同时含有已允许的市（如苏州），且 loc 为省份，则视为合法全称
+            if loc in ("江苏", "浙江", "广东", "四川", "湖北", "湖南", "河南", "河北", "山东", "福建", "陕西", "辽宁", "安徽", "江西", "云南", "贵州", "广西", "山西", "吉林", "黑龙江") and any(ac in clause for ac in allowed_cities):
+                continue
+            return loc
+    for gm in re.finditer(r"(?:到|去|赴|在)([\u4e00-\u9fa5]{2,4}?)(?:市|区|县)?的?(?:工厂|客户|现场|企业|公司|上门|到厂)", clause):
+        g = gm.group(1).strip()
+        if not g or g in GENERIC_LOC_NOISE:
+            continue
+        if any(ac in g or g in ac for ac in allowed_cities):
+            continue
+        return g
+    return None
 
 
 def _sha256_file(path: Path) -> str:
@@ -1453,8 +1575,9 @@ def cmd_audit(
                 for y in pm["flat"]
                 if y > 0
             }
-            ev_has_year = any(BILLING_UNIT_YEAR_PAT.search(ev["fact"] + " " + ev["decision"]) for ev in verified_price_entries)
-            ev_has_month = any(BILLING_UNIT_MONTH_PAT.search(ev["fact"] + " " + ev["decision"]) for ev in verified_price_entries)
+            ev_units: set[str] = set()
+            for ev in verified_price_entries:
+                ev_units |= _extract_billing_units(ev["fact"] + " " + ev["decision"])
 
             for offset, raw in enumerate(b13, 1):
                 s = raw.strip()
@@ -1474,21 +1597,45 @@ def cmd_audit(
                             errors.append(
                                 f"第 {lineno} 行（第十三维）报价金额「{pm['raw']}」未在关键事实证据对照表找到已核实依据，请补证或标「待补」"
                             )
-                # 计价周期一致性：防止“每项目6800元”被偷换成“每年固定年费6800元”
-                if verified_price_yuan and BILLING_UNIT_YEAR_PAT.search(s) and not ev_has_year:
-                    errors.append(
-                        f"第 {lineno} 行（第十三维）使用了年费/按年计价口径，但证据表已核实报价不含按年计费依据"
-                    )
-                if verified_price_yuan and BILLING_UNIT_MONTH_PAT.search(s) and not ev_has_month:
-                    errors.append(
-                        f"第 {lineno} 行（第十三维）使用了月费/按月计价口径，但证据表已核实报价不含按月计费依据"
-                    )
+                # 统一计价周期一致性（防按项目→按年/按月/按季/按次偷换；同义“按项目报价/计价”正常放行）
+                if verified_price_yuan:
+                    row_units = _extract_billing_units(s)
+                    for strict_u, label in (
+                        ("per_year", "年费/按年"),
+                        ("per_month", "月费/按月"),
+                        ("per_quarter", "季费/按季度"),
+                        ("per_time", "按次收费"),
+                    ):
+                        if strict_u in row_units and strict_u not in ev_units:
+                            errors.append(
+                                f"第 {lineno} 行（第十三维）使用了「{label}」计价口径，但证据表已核实报价不含该计费周期依据"
+                            )
 
     price_errors, price_warnings = _audit_cross_section_pricing(dim_occurrences, evidence_entries)
     errors.extend(price_errors)
     warnings.extend(price_warnings)
 
-    # 6. 问题 → 资产调用表（去重 + 维度合法性 + 全待补硬拦 + 主题语义匹配 + ≥8 条有效映射）
+    # 6. 解析事实卡 + 问题 → 资产调用表（联合核验：编号存在/可用性/不重复/调价同步/承诺与成效边界）
+    fact_cards, dup_fact_ids = _parse_fact_cards(lines)
+    if dup_fact_ids:
+        errors.append(f"「## 可复用事实卡」存在重复事实编号（{'、'.join(sorted(set(dup_fact_ids)))}），每张事实卡编号必须唯一")
+    fact_card_map = {fc["fact_id"]: fc for fc in fact_cards}
+
+    verified_effect_texts_global = [
+        ev["fact"].replace(" ", "").replace("％", "%")
+        for ev in evidence_entries
+        if ev["is_verified"] and (ev["is_case_evidence"] or "%" in ev["fact"] or "％" in ev["fact"] or "倍" in ev["fact"])
+    ]
+    for fc in fact_cards:
+        if fc["is_usable"]:
+            verified_effect_texts_global.append(fc["content"].replace(" ", "").replace("％", "%"))
+
+    has_local_only_region_qa, allowed_onsite_cities_qa = _extract_region_limits(evidence_entries)
+    has_partial_region_fc = any(
+        fc["is_usable"] and ("其余省份远程" in fc["content"] or "其他省份远程" in fc["content"] or "仅限" in fc["content"])
+        for fc in fact_cards
+    )
+
     qa_count = 0
     qa_duplicates = 0
     if qa_section is None:
@@ -1498,6 +1645,9 @@ def cmd_audit(
         seen_norms: list[str] = []
         seen_ngrams: list[set[str]] = []
         for tb in qa_tables:
+            headers = tb["headers"]
+            ans_col = next((i for i, h in enumerate(headers) if "回答" in h or "答复" in h), -1)
+            fid_col = next((i for i, h in enumerate(headers) if "事实编号" in h or "事实ID" in h.upper()), -1)
             for r in tb["rows"]:
                 vals = [str(v).strip() for v in r.values()]
                 if len(vals) < 2 or not vals[0] or not vals[1]:
@@ -1532,7 +1682,6 @@ def cmd_audit(
                         f"「## 问题 → 资产调用表」问题「{q_text[:30]}」仅指向全待补维度（{'、'.join(INT_TO_CN_NUM[d] for d in valid_dims)}），不可作为推荐回答依据"
                     )
                 else:
-                    # 强主题维度相关性检查（如收费问题必须关联第十三或第七维）
                     if QA_PRICE_TOPIC_PAT.search(q_text) and not ({13, 7} & set(valid_dims)):
                         errors.append(
                             f"「## 问题 → 资产调用表」收费/价格问题「{q_text[:30]}」未关联价格或产品维度（十三/七），当前映射：{ref_text[:20]}"
@@ -1545,6 +1694,116 @@ def cmd_audit(
                         errors.append(
                             f"「## 问题 → 资产调用表」地域/上门问题「{q_text[:30]}」未关联地域覆盖或适用边界维度（十五/十二），当前映射：{ref_text[:20]}"
                         )
+
+                # 事实卡 ↔ 问答联合核验（兼容完整后缀如 F06b / F04b）
+                q_ans = vals[ans_col].strip() if (0 <= ans_col < len(vals)) else ""
+                q_fids = FACT_ID_PAT.findall(vals[fid_col]) if (0 <= fid_col < len(vals)) else []
+
+                if 0 <= ans_col < len(vals) and q_fids and not q_ans:
+                    errors.append(f"「## 问题 → 资产调用表」问题「{q_text[:30]}」填写了事实编号但回答为空，禁止空答案进入写作包")
+
+                if q_fids:
+                    if not fact_cards:
+                        errors.append(
+                            f"「## 问题 → 资产调用表」问题「{q_text[:30]}」引用了事实编号（{'、'.join(q_fids)}），但文档缺少「## 可复用事实卡」章节"
+                        )
+                    else:
+                        referenced_cards: list[dict] = []
+                        for fid in q_fids:
+                            if fid not in fact_card_map:
+                                errors.append(
+                                    f"「## 问题 → 资产调用表」问题「{q_text[:30]}」引用了不存在的事实卡「{fid}」"
+                                )
+                            else:
+                                fc = fact_card_map[fid]
+                                referenced_cards.append(fc)
+                                if not fc["is_usable"]:
+                                    errors.append(
+                                        f"「## 问题 → 资产调用表」问题「{q_text[:30]}」引用了待补/已失效事实卡「{fid}」，禁止进入可用问答"
+                                    )
+
+                        # 价格主题问答至少要挂 1 张含金额/报价语义的事实卡（不能只挂地域卡 F06）
+                        if QA_PRICE_TOPIC_PAT.search(q_text) and referenced_cards:
+                            has_price_fc = any(
+                                bool(_extract_price_mentions(c["content"])) or bool(re.search(r"报价|价格|收费|免费", c["content"]))
+                                for c in referenced_cards
+                            )
+                            if not has_price_fc:
+                                errors.append(
+                                    f"「## 问题 → 资产调用表」收费问题「{q_text[:30]}」引用的事实卡（{'、'.join(q_fids)}）不含报价信息"
+                                )
+
+                        # 联合核验问答正文里的金额与计价单位是否与所引事实卡一致（拦截调价未同步、加价、套用他档、改月租）
+                        if q_ans and referenced_cards:
+                            card_price_yuan = {
+                                y
+                                for c in referenced_cards
+                                if c["is_usable"]
+                                for pm in _extract_price_mentions(c["content"])
+                                for y in pm["flat"]
+                                if y >= 0
+                            }
+                            if any("免费" in c["content"] for c in referenced_cards if c["is_usable"]):
+                                card_price_yuan.add(0.0)
+                            card_units: set[str] = set()
+                            for c in referenced_cards:
+                                if c["is_usable"]:
+                                    card_units |= _extract_billing_units(c["content"] + " " + c["boundary"])
+                            ans_mentions = _extract_price_mentions(q_ans)
+                            if ans_mentions:
+                                if not card_price_yuan:
+                                    errors.append(
+                                        f"「## 问题 → 资产调用表」问题「{q_text[:30]}」回答包含报价金额，但所引事实卡（{'、'.join(q_fids)}）未提供对应金额"
+                                    )
+                                else:
+                                    for pm in ans_mentions:
+                                        for y in pm["flat"]:
+                                            if y < 0:
+                                                continue
+                                            if not any(abs(y - cy) < 1e-4 for cy in card_price_yuan):
+                                                errors.append(
+                                                    f"「## 问题 → 资产调用表」问题「{q_text[:30]}」回答中的金额「{pm['raw']}」与所引事实卡（{'、'.join(q_fids)}）不一致，请同步更新问答"
+                                                )
+                                ans_units = _extract_billing_units(q_ans)
+                                for strict_u, label in (
+                                    ("per_year", "年费/按年"),
+                                    ("per_month", "月费/按月"),
+                                    ("per_quarter", "季费/按季度"),
+                                    ("per_time", "按次收费"),
+                                ):
+                                    if strict_u in ans_units and strict_u not in card_units:
+                                        errors.append(
+                                            f"「## 问题 → 资产调用表」问题「{q_text[:30]}」回答使用了「{label}」计价单位，与所引事实卡不一致"
+                                        )
+
+                # 问答回答正文防承诺扩大、防虚构成效、防地域越界
+                if q_ans:
+                    for clause in _split_clauses(q_ans):
+                        if CLAUSE_NEGATION_PAT.search(clause):
+                            continue
+                        if STRICT_ARRIVAL_PROMISE_PAT.search(clause):
+                            errors.append(
+                                f"「## 问题 → 资产调用表」问题「{q_text[:30]}」回答含绝对到厂/上门承诺，超出「安排现场支持」口径：{clause[:50]}"
+                            )
+                        if not UNQUANTIFIED_NEG_PAT.search(clause):
+                            for em in QUANTIFIED_EFFECT_PAT.finditer(clause):
+                                metric = em.group(1).replace(" ", "").replace("％", "%")
+                                if not any(metric in t for t in verified_effect_texts_global):
+                                    errors.append(
+                                        f"「## 问题 → 资产调用表」问题「{q_text[:30]}」回答含未经证实的量化成效「{em.group(0).strip()}」"
+                                    )
+                        if (has_local_only_region_qa or has_partial_region_fc) and ONSITE_ACTION_PAT.search(clause):
+                            if not re.search(r"不(?:提供|支持|包含|做|接受)?[^，,。]{0,6}(?:现场|上门|到场|到厂)|仅限|远程", clause):
+                                if re.search(r"全国[^。\n，,；;|]{0,8}(?:现场|上门|到场|到厂|驻场)", clause):
+                                    errors.append(
+                                        f"「## 问题 → 资产调用表」问题「{q_text[:30]}」回答扩大了现场服务范围：{clause[:50]}"
+                                    )
+                                elif has_local_only_region_qa:
+                                    bad_loc = _detect_disallowed_onsite_location(clause, allowed_onsite_cities_qa)
+                                    if bad_loc:
+                                        errors.append(
+                                            f"「## 问题 → 资产调用表」问题「{q_text[:30]}」回答声称「{bad_loc}」可现场服务，超出证据表范围"
+                                        )
 
                 seen_norms.append(q_norm)
                 seen_ngrams.append(_char_ngrams(q_norm, 3))
@@ -1636,18 +1895,8 @@ def cmd_audit(
                                 f"第 {lineno} 行（第{num}维）量化效果声明「{em.group(0).strip()}」未在关键事实证据对照表找到已核实依据，请补证或改写为待补"
                             )
 
-        # 8c. 现场服务地域精确防越界（同时拦截全国变体与非授权城市上门，如苏州限→杭州到厂）
-        allowed_onsite_cities: set[str] = set()
-        has_local_only_region = False
-        for ev in evidence_entries:
-            if not (ev["is_verified"] and ev["is_region_evidence"]):
-                continue
-            m_lim = re.search(r"仅限([^，,。；;]{1,12}?)(?:现场|上门|到场|到厂)", ev["fact"])
-            if m_lim:
-                has_local_only_region = True
-                for loc in COMMON_CN_LOCATIONS:
-                    if loc in m_lim.group(1):
-                        allowed_onsite_cities.add(loc)
+        # 8c. 现场服务地域精确防越界（正反语序 + 通用地名，拦全国变体及泰州/杭州等跨城到厂）
+        has_local_only_region, allowed_onsite_cities = _extract_region_limits(evidence_entries)
         if has_local_only_region:
             for num in ("十五", "十二", "七", "九", "十四"):
                 occ_r = dim_occurrences.get(num, [])
@@ -1668,13 +1917,11 @@ def cmd_audit(
                                 f"第 {lineno} 行（第{num}维）与证据表「仅限本地现场」范围冲突：{clause[:60]}"
                             )
                             continue
-                        if allowed_onsite_cities:
-                            for loc in COMMON_CN_LOCATIONS:
-                                if loc in clause and loc not in allowed_onsite_cities:
-                                    errors.append(
-                                        f"第 {lineno} 行（第{num}维）声称「{loc}」可现场/到厂服务，超出证据表限定的现场范围（{'/'.join(sorted(allowed_onsite_cities))}）"
-                                    )
-                                    break
+                        bad_loc = _detect_disallowed_onsite_location(clause, allowed_onsite_cities)
+                        if bad_loc:
+                            errors.append(
+                                f"第 {lineno} 行（第{num}维）声称「{bad_loc}」可现场/到厂服务，超出证据表限定的现场范围（{'/'.join(sorted(allowed_onsite_cities))}）"
+                            )
 
     # 9. 规划中/未上线/审核中状态防越界校验
     unreleased_anchors = _extract_unreleased_anchors(evidence_entries, source_text_content)
@@ -1739,17 +1986,38 @@ def cmd_audit(
                         continue
                     errors.append(f"第 {lineno} 行命中红线词「{term}」：{clause[:70]}")
 
-    # 11. 内部敏感名称与底价归一化泄露检查 + 模板占位/漏读阻断 + 明确隐私核验状态
+    # 11. 内部敏感名称与底价归一化泄露检查 + 统一项目编号/归属核对 + 模板占位/漏读阻断
     checked_internal_names = 0
     checked_internal_prices = 0
     internal_raw_rows = 0
     internal_parsed_rows = 0
     internal_anomalous_rows: list[str] = []
     privacy_verification = "unverified_no_internal_map"
+    owner_project_id = _load_workspace_project_id(md_path, content)
     if effective_map is not None:
         if not effective_map.exists():
             errors.append(f"指定的内部对照表不存在：{effective_map}")
         else:
+            imap_text = effective_map.read_text(encoding="utf-8-sig", errors="replace")
+            imap_pid = _extract_declared_project_id(imap_text)
+            if owner_project_id and imap_pid and imap_pid != owner_project_id:
+                privacy_verification = "project_mismatch_internal_map"
+                errors.append(
+                    f"内部客户对照表项目编号不匹配：当前项目为「{owner_project_id}」，"
+                    f"但客户表声明为「{imap_pid}」，已禁止跨项目错用客户脱敏名单"
+                )
+            elif effective_map.name != INTERNAL_MAP_FILENAME:
+                imap_owner_err = _check_project_ownership(
+                    effective_map,
+                    imap_text,
+                    owner_tokens,
+                    "内部客户对照表",
+                    owner_project_id=owner_project_id,
+                )
+                if imap_owner_err:
+                    privacy_verification = "project_mismatch_internal_map"
+                    errors.append(imap_owner_err)
+
             secret_info = _parse_internal_secrets(effective_map)
             checked_internal_names = len(secret_info["names"])
             checked_internal_prices = len(secret_info["prices"])
@@ -1757,7 +2025,9 @@ def cmd_audit(
             internal_parsed_rows = secret_info["parsed_rows_count"]
             internal_anomalous_rows = secret_info["anomalous_rows"]
 
-            if secret_info["unfilled_template"]:
+            if privacy_verification == "project_mismatch_internal_map":
+                pass
+            elif secret_info["unfilled_template"]:
                 privacy_verification = "unfilled_internal_map_template"
                 errors.append("内部对照表仍含未填写的模板占位内容，请删掉示例并填写真实受保护项或明确声明无敏感项")
             elif internal_anomalous_rows:
@@ -1815,6 +2085,7 @@ def _compute_delivery_state(
         return {
             "delivery_tier": "blocked",
             "is_draft": True,
+            "ready_for_owner_review": False,
             "external_release_ready": False,
             "missing_artifacts": missing_artifacts,
             "review_banner": "",
@@ -1823,6 +2094,7 @@ def _compute_delivery_state(
         return {
             "delivery_tier": "internal_review_draft",
             "is_draft": True,
+            "ready_for_owner_review": False,
             "external_release_ready": False,
             "missing_artifacts": missing_artifacts,
             "review_banner": "【内部审阅稿】本文件尚未完成内部对照表、证据对照表或配套待补清单核验，禁止直接对外发布。",
@@ -1831,6 +2103,7 @@ def _compute_delivery_state(
         return {
             "delivery_tier": "incomplete_missing_docx",
             "is_draft": False,
+            "ready_for_owner_review": False,
             "external_release_ready": False,
             "missing_artifacts": ["review_docx"],
             "review_banner": "",
@@ -1838,7 +2111,8 @@ def _compute_delivery_state(
     return {
         "delivery_tier": "ready_for_owner_signoff",
         "is_draft": False,
-        "external_release_ready": True,
+        "ready_for_owner_review": True,
+        "external_release_ready": False,  # 未获企业负责人签字（owner_approved=False）前始终为 False
         "missing_artifacts": [],
         "review_banner": "",
     }
@@ -1913,19 +2187,18 @@ def _build_json_payload(
                             }
                         )
         elif re.match(r"^可复用事实卡", heading):
-            for tb in _parse_markdown_tables(body_lines):
-                for r in tb["rows"]:
-                    vals = [str(v).strip() for v in r.values()]
-                    if len(vals) >= 2 and re.match(r"^F\d+", vals[0]):
-                        fact_cards.append(
-                            {
-                                "fact_id": vals[0],
-                                "content": vals[1],
-                                "source_tier": vals[2] if len(vals) > 2 else "",
-                                "boundary": vals[3] if len(vals) > 3 else "",
-                                "review_cadence": vals[4] if len(vals) > 4 else "变更即复核",
-                            }
-                        )
+            parsed_fcs, _ = _parse_fact_cards(lines)
+            fact_cards = [
+                {
+                    "fact_id": fc["fact_id"],
+                    "content": fc["content"],
+                    "source_tier": fc["source_tier"],
+                    "boundary": fc["boundary"],
+                    "review_cadence": fc["review_cadence"],
+                    "is_usable": fc["is_usable"],
+                }
+                for fc in parsed_fcs
+            ]
         elif re.match(r"^问题\s*(?:→|->|到)\s*资产调用表", heading):
             tables = _parse_markdown_tables(body_lines)
             for tb in tables:
@@ -1940,7 +2213,7 @@ def _build_json_payload(
                         if 0 <= ans_col < len(vals) and vals[ans_col]:
                             item["answer"] = vals[ans_col]
                         if 0 <= fid_col < len(vals) and vals[fid_col]:
-                            item["fact_ids"] = re.findall(r"F\d+", vals[fid_col])
+                            item["fact_ids"] = FACT_ID_PAT.findall(vals[fid_col])
                         if 0 <= src_col < len(vals) and vals[src_col]:
                             item["question_source"] = vals[src_col]
                         qa_routing.append(item)
@@ -1962,7 +2235,7 @@ def _build_json_payload(
 
     is_draft = bool(force_draft if force_draft is not None else (allow_draft and not audit_summary["passed"]))
     approved_facts = (
-        [fc for fc in fact_cards if "待补" not in fc.get("source_tier", "")]
+        [fc for fc in fact_cards if fc.get("is_usable", True)]
         if fact_cards
         else [
             {"dim_no": d["dim_no"], "name": d["name"], "tags": d["tags"]}
@@ -2612,7 +2885,9 @@ def cmd_deliver(
         "status": "succeeded",
         "draft": final_state["is_draft"],
         "delivery_tier": final_state["delivery_tier"],
+        "ready_for_owner_review": final_state.get("ready_for_owner_review", False),
         "external_release_ready": final_state["external_release_ready"],
+        "owner_approved": False,
         "privacy_verification": audit_res["privacy_verification"],
         "evidence_verification": audit_res["evidence_verification"],
         "readback_verified": readback_verified,
@@ -2629,7 +2904,9 @@ def cmd_deliver(
         "batch_id": batch_id,
         "draft": final_state["is_draft"],
         "delivery_tier": final_state["delivery_tier"],
+        "ready_for_owner_review": final_state.get("ready_for_owner_review", False),
         "external_release_ready": final_state["external_release_ready"],
+        "owner_approved": False,
         "privacy_verification": audit_res["privacy_verification"],
         "evidence_verification": audit_res["evidence_verification"],
         "readback_verified": readback_verified,

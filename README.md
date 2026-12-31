@@ -1,6 +1,6 @@
 # 光头牛哥 · 企业十五维品牌资产提炼助手
 
-[![Version](https://img.shields.io/badge/Version-v2.0.0-0EA5E9.svg)](https://github.com/guangtouniuge/guangtouniuge-15weidu/releases)
+[![Version](https://img.shields.io/badge/Version-v2.1.0-0EA5E9.svg)](https://github.com/guangtouniuge/guangtouniuge-15weidu/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![支持工具](https://img.shields.io/badge/支持工具-Claude%20Code%20%7C%20Codex%20%7C%20Cursor%20%7C%20Antigravity-0F172A.svg)](#三步上手使用)
 

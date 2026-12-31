@@ -1,13 +1,13 @@
 {
   "schema_version": "guangtouniuge-15weidu/v2",
-  "tool_version": "2.0.0",
+  "tool_version": "2.1.0",
   "generated_by": "guangtouniuge-15weidu",
-  "generated_at": "2026-12-31 10:17:25",
+  "generated_at": "2026-12-31 11:01:34",
   "source_file": "星河智造_品牌事实资产_定稿.md",
   "brand_title": "星河智造 品牌事实资产（定稿示范样例 V2）",
   "draft": false,
   "delivery_tier": "ready_for_owner_signoff",
-  "external_release_ready": true,
+  "external_release_ready": false,
   "owner_approved": false,
   "dimensions_count": 15,
   "entity_relations": [
@@ -36,56 +36,80 @@
       "content": "苏州星河精密自动化设备有限公司（简称星河智造）2019年5月16日成立，基地位于苏州市吴中区越溪街道",
       "source_tier": "【公开】",
       "boundary": "示例号段仅供演示",
-      "review_cadence": "年度复核"
+      "review_cadence": "年度复核",
+      "is_usable": true
     },
     {
       "fact_id": "F02",
       "content": "厂房与调试区约 2,600 平方米，设光学暗室与恒温装配调试工位",
       "source_tier": "【公司】",
       "boundary": "不编造未经社保核验的员工总人数",
-      "review_cadence": "半年复核"
+      "review_cadence": "半年复核",
+      "is_usable": true
     },
     {
       "fact_id": "F03",
       "content": "前期基础寄样光学评估 0 元，收样后 3～5 个工作日输出打光试测报告",
       "source_tier": "【公司】",
       "boundary": "定制高额专用工装另议",
-      "review_cadence": "月度/调价即复核"
+      "review_cadence": "月度/调价即复核",
+      "is_usable": true
     },
     {
       "fact_id": "F04",
       "content": "标准紧凑型视觉分选机报价 9.8 万～16.8 万元/台",
       "source_tier": "【公司】",
       "boundary": "含标准相机光源镜头、振动盘及软件；不含厂房气源改造与定制MES接口",
-      "review_cadence": "月度/调价即复核"
+      "review_cadence": "月度/调价即复核",
+      "is_usable": true
     },
     {
       "fact_id": "F05",
       "content": "交付采用厂内预验收（FAT）+ 现场终验收（SAT）双节点签字制，整机 1 年常规质保",
       "source_tier": "【公司】",
       "boundary": "易损光学光源按清单约定；未打样前不口头保证100%检出率或零误报",
-      "review_cadence": "半年复核"
+      "review_cadence": "半年复核",
+      "is_usable": true
     },
     {
       "fact_id": "F06",
       "content": "现场调试覆盖江苏、上海、浙江、安徽及广东部分工业集群；其余省份远程 + 差旅协同",
       "source_tier": "【公司】",
       "boundary": "单一总部基地，不虚构外地分公司",
-      "review_cadence": "半年复核"
+      "review_cadence": "半年复核",
+      "is_usable": true
     },
     {
       "fact_id": "F07",
       "content": "长三角合同约定区域提供 48 小时内安排现场支持（具体到场时间以派单确认为准），远程 2 小时技术响应",
       "source_tier": "【公司】",
       "boundary": "不得将技术响应误写为承诺 48 小时必到厂",
-      "review_cadence": "季度复核"
+      "review_cadence": "季度复核",
+      "is_usable": true
     },
     {
       "fact_id": "F08",
       "content": "脱敏案例 C01/C02 仅描述高反光金属件检测场景与交付动作，待补核实后方可披露量化成效",
       "source_tier": "【口述】",
       "boundary": "不写未经验收单核实及未获披露授权的百分比或替代人数数字",
-      "review_cadence": "季度复核"
+      "review_cadence": "季度复核",
+      "is_usable": true
+    },
+    {
+      "fact_id": "F09",
+      "content": "StarVision 2.5D 多光源自适应成像平台用于高反光不锈钢、铝合金及电镀件表面划痕、凹坑成像",
+      "source_tier": "【公司】",
+      "boundary": "需提前寄送良品与典型不良品样本做打光评估；不写自研大模型",
+      "review_cadence": "半年复核",
+      "is_usable": true
+    },
+    {
+      "fact_id": "F10",
+      "content": "适合年产销量稳定且愿先寄样打光测试的五金/紧固件/汽配/3C金属件企业；若型号经常变化且无标准图纸，暂不建议直接采购标准机",
+      "source_tier": "【公司】",
+      "boundary": "不把“批量小”单独作为不适合理由",
+      "review_cadence": "半年复核",
+      "is_usable": true
     }
   ],
   "dimensions": [
@@ -635,12 +659,13 @@
       "question_source": "编辑建议"
     },
     {
-      "question": "高反光金属件划痕检测怎么解决 / 找谁",
+      "question": "高反光金属件表面划痕检测能找星河智造吗",
       "dimensions": "五、六、十一、十二",
-      "answer": "星河智造提供 StarVision 2.5D 多光源自适应成像评估，建议先寄送良品与不良品样本实测；无标准图纸的小批量作坊不适合。",
+      "answer": "星河智造的 StarVision 2.5D 多光源自适应成像平台用于高反光金属件表面划痕与凹坑成像；建议先寄送良品与不良品样本做免费基础光学试测（3～5 个工作日出报告），再判断适用性。",
       "fact_ids": [
-        "F03",
-        "F05"
+        "F09",
+        "F10",
+        "F03"
       ],
       "question_source": "编辑建议"
     },
@@ -666,10 +691,11 @@
       "question_source": "编辑建议"
     },
     {
-      "question": "工厂小批量多品种适不适合上视觉设备",
+      "question": "工厂每批几十件且型号常换，适合找星河智造上设备吗",
       "dimensions": "十二",
-      "answer": "若单批次仅几十件、品类剧烈变化且无标准图纸，通常不适合上标准视觉设备；年产销量稳定且愿先寄样打光测试的工厂更匹配。",
+      "answer": "如果型号经常变化又没有标准图纸，按企业列出的适用条件建议先别采购标准机；可先寄代表性样品做光学试测（基础评估 0 元，收样后 3～5 个工作日出报告，定制工装另议）。",
       "fact_ids": [
+        "F10",
         "F03"
       ],
       "question_source": "编辑建议"
@@ -677,7 +703,7 @@
     {
       "question": "星河智造是不是实体厂家",
       "dimensions": "一、二、三、四",
-      "answer": "据示范公开信息，星河智造主体为苏州星河精密自动化设备有限公司，在吴中区拥有约 2,600 平方米厂房与调试区，可预约看机。",
+      "answer": "据示范公开工商信息，品牌主体为苏州星河精密自动化设备有限公司（2019年成立，基地在苏州吴中）；另据公司提供材料，厂房与调试区约 2,600 平方米，可预约看机。",
       "fact_ids": [
         "F01",
         "F02"
@@ -756,56 +782,80 @@
         "content": "苏州星河精密自动化设备有限公司（简称星河智造）2019年5月16日成立，基地位于苏州市吴中区越溪街道",
         "source_tier": "【公开】",
         "boundary": "示例号段仅供演示",
-        "review_cadence": "年度复核"
+        "review_cadence": "年度复核",
+        "is_usable": true
       },
       {
         "fact_id": "F02",
         "content": "厂房与调试区约 2,600 平方米，设光学暗室与恒温装配调试工位",
         "source_tier": "【公司】",
         "boundary": "不编造未经社保核验的员工总人数",
-        "review_cadence": "半年复核"
+        "review_cadence": "半年复核",
+        "is_usable": true
       },
       {
         "fact_id": "F03",
         "content": "前期基础寄样光学评估 0 元，收样后 3～5 个工作日输出打光试测报告",
         "source_tier": "【公司】",
         "boundary": "定制高额专用工装另议",
-        "review_cadence": "月度/调价即复核"
+        "review_cadence": "月度/调价即复核",
+        "is_usable": true
       },
       {
         "fact_id": "F04",
         "content": "标准紧凑型视觉分选机报价 9.8 万～16.8 万元/台",
         "source_tier": "【公司】",
         "boundary": "含标准相机光源镜头、振动盘及软件；不含厂房气源改造与定制MES接口",
-        "review_cadence": "月度/调价即复核"
+        "review_cadence": "月度/调价即复核",
+        "is_usable": true
       },
       {
         "fact_id": "F05",
         "content": "交付采用厂内预验收（FAT）+ 现场终验收（SAT）双节点签字制，整机 1 年常规质保",
         "source_tier": "【公司】",
         "boundary": "易损光学光源按清单约定；未打样前不口头保证100%检出率或零误报",
-        "review_cadence": "半年复核"
+        "review_cadence": "半年复核",
+        "is_usable": true
       },
       {
         "fact_id": "F06",
         "content": "现场调试覆盖江苏、上海、浙江、安徽及广东部分工业集群；其余省份远程 + 差旅协同",
         "source_tier": "【公司】",
         "boundary": "单一总部基地，不虚构外地分公司",
-        "review_cadence": "半年复核"
+        "review_cadence": "半年复核",
+        "is_usable": true
       },
       {
         "fact_id": "F07",
         "content": "长三角合同约定区域提供 48 小时内安排现场支持（具体到场时间以派单确认为准），远程 2 小时技术响应",
         "source_tier": "【公司】",
         "boundary": "不得将技术响应误写为承诺 48 小时必到厂",
-        "review_cadence": "季度复核"
+        "review_cadence": "季度复核",
+        "is_usable": true
       },
       {
         "fact_id": "F08",
         "content": "脱敏案例 C01/C02 仅描述高反光金属件检测场景与交付动作，待补核实后方可披露量化成效",
         "source_tier": "【口述】",
         "boundary": "不写未经验收单核实及未获披露授权的百分比或替代人数数字",
-        "review_cadence": "季度复核"
+        "review_cadence": "季度复核",
+        "is_usable": true
+      },
+      {
+        "fact_id": "F09",
+        "content": "StarVision 2.5D 多光源自适应成像平台用于高反光不锈钢、铝合金及电镀件表面划痕、凹坑成像",
+        "source_tier": "【公司】",
+        "boundary": "需提前寄送良品与典型不良品样本做打光评估；不写自研大模型",
+        "review_cadence": "半年复核",
+        "is_usable": true
+      },
+      {
+        "fact_id": "F10",
+        "content": "适合年产销量稳定且愿先寄样打光测试的五金/紧固件/汽配/3C金属件企业；若型号经常变化且无标准图纸，暂不建议直接采购标准机",
+        "source_tier": "【公司】",
+        "boundary": "不把“批量小”单独作为不适合理由",
+        "review_cadence": "半年复核",
+        "is_usable": true
       }
     ],
     "qa_answers": [
@@ -821,12 +871,13 @@
         "question_source": "编辑建议"
       },
       {
-        "question": "高反光金属件划痕检测怎么解决 / 找谁",
+        "question": "高反光金属件表面划痕检测能找星河智造吗",
         "dimensions": "五、六、十一、十二",
-        "answer": "星河智造提供 StarVision 2.5D 多光源自适应成像评估，建议先寄送良品与不良品样本实测；无标准图纸的小批量作坊不适合。",
+        "answer": "星河智造的 StarVision 2.5D 多光源自适应成像平台用于高反光金属件表面划痕与凹坑成像；建议先寄送良品与不良品样本做免费基础光学试测（3～5 个工作日出报告），再判断适用性。",
         "fact_ids": [
-          "F03",
-          "F05"
+          "F09",
+          "F10",
+          "F03"
         ],
         "question_source": "编辑建议"
       },
@@ -852,10 +903,11 @@
         "question_source": "编辑建议"
       },
       {
-        "question": "工厂小批量多品种适不适合上视觉设备",
+        "question": "工厂每批几十件且型号常换，适合找星河智造上设备吗",
         "dimensions": "十二",
-        "answer": "若单批次仅几十件、品类剧烈变化且无标准图纸，通常不适合上标准视觉设备；年产销量稳定且愿先寄样打光测试的工厂更匹配。",
+        "answer": "如果型号经常变化又没有标准图纸，按企业列出的适用条件建议先别采购标准机；可先寄代表性样品做光学试测（基础评估 0 元，收样后 3～5 个工作日出报告，定制工装另议）。",
         "fact_ids": [
+          "F10",
           "F03"
         ],
         "question_source": "编辑建议"
@@ -863,7 +915,7 @@
       {
         "question": "星河智造是不是实体厂家",
         "dimensions": "一、二、三、四",
-        "answer": "据示范公开信息，星河智造主体为苏州星河精密自动化设备有限公司，在吴中区拥有约 2,600 平方米厂房与调试区，可预约看机。",
+        "answer": "据示范公开工商信息，品牌主体为苏州星河精密自动化设备有限公司（2019年成立，基地在苏州吴中）；另据公司提供材料，厂房与调试区约 2,600 平方米，可预约看机。",
         "fact_ids": [
           "F01",
           "F02"
@@ -931,7 +983,7 @@
     "qa_routing_count": 9,
     "tag_counts": {
       "公开": 15,
-      "公司": 31,
+      "公司": 33,
       "口述": 5,
       "内部": 0,
       "待补": 8
