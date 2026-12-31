@@ -19,5 +19,7 @@ outputs/
 *.env
 .env
 内部/
+!examples/星河智造_完整复跑示范/内部/
+!examples/星河智造_完整复跑示范/内部/*.md
 资料/
 输出/
