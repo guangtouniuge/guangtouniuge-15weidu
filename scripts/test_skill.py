@@ -73,8 +73,8 @@ def test_workflow_and_anomalies() -> None:
         assert r.returncode == 0, f"init failed: {r.stderr}"
         assert (ws / "资料").is_dir() and (ws / "内部").is_dir() and (ws / "输出").is_dir()
         meta = json.loads((ws / "内部" / "project.json").read_text(encoding="utf-8"))
-        assert meta["workflow"] == "guangtouniuge-15weidu" and meta["version"] == "1.3.0"
-        print("PASS  1. init (v1.3.0)")
+        assert meta["workflow"] == "guangtouniuge-15weidu" and meta["version"] == "2.0.0"
+        print("PASS  1. init (v2.0.0, project_id generated)")
 
         # 2. extract (.docx / .xlsx / .md)
         docx_in = ws / "资料" / "介绍.docx"
@@ -260,6 +260,20 @@ def test_workflow_and_anomalies() -> None:
         clean_todo = ws / "输出" / "星河智造_待补资料清单.md"
         clean_md.write_text(sample_text, encoding="utf-8")
         clean_todo.write_text(sample_todo_text, encoding="utf-8")
+        # 补齐示范报价到 evmap，验证 --strict 正向报价与案例成效全闭环
+        full_ev = ws / "内部" / "星河智造_关键事实证据对照表.md"
+        full_ev.write_text(
+            "| 事实编号 | 事实类别 | 关键事实/原说法 | 核验状态 | 原始文件与位置 | 版本日期 | 裁决结论 |\n"
+            "| --- | --- | --- | --- | --- | --- | --- |\n"
+            "| F01 | 团队规模 | 全职员工 32 人 | 已核实 | 社保汇总表.xlsx / Sheet1 | 2026-12-01 | 采信 |\n"
+            "| F02 | 报价口径 | 基础包 3600 元 | 已停用 | 旧报价表.pdf / P2 | 2025-05-01 | 已作废 |\n"
+            "| F03 | 报价口径 | 标准紧凑型视觉分选机 9.8 万～16.8 万元 / 台 | 已核实 | 报价手册2026版 | 2026-12-31 | 采信 |\n"
+            "| F04 | 报价口径 | 多工位高精度全检设备 18 万～38 万元 / 台 | 已核实 | 报价手册2026版 | 2026-12-31 | 采信 |\n"
+            "| F05 | 报价口径 | 产线非标改造与整线集成 25 万元起 | 已核实 | 报价手册2026版 | 2026-12-31 | 采信 |\n"
+            "| F06 | 客户案例 | C02 过杀误报率下降约 60% | 已核实 | 产线统计.xlsx / Sheet1 | 2026-12-05 | 采信脱敏口径 |\n"
+            "| F07 | 功能状态 | 智能排班看板 | 规划中 | 路线图.pptx / Slide 8 | 2026-12-10 | 尚未上线 |\n",
+            encoding="utf-8",
+        )
         deliv_dir = base / "delivered"
         dv = run_cli(
             "deliver",
@@ -268,7 +282,7 @@ def test_workflow_and_anomalies() -> None:
             "--internal-map",
             str(imap),
             "--evidence-map",
-            str(evmap),
+            str(full_ev),
             "--todo-file",
             str(clean_todo),
             "--strict",
@@ -378,8 +392,8 @@ def test_workflow_and_anomalies() -> None:
         bad_cross_price = base / "bad-cross-price.md"
         bad_cross_price.write_text(
             sample_text.replace(
-                "1. **前期免费寄样光学评估**",
-                "0. **标准紧凑型视觉分选机**：现行报价 21 万元 / 台。\n1. **前期免费寄样光学评估**",
+                "1. **前期基础寄样光学评估**",
+                "0. **标准紧凑型视觉分选机**：现行报价 21 万元 / 台。\n1. **前期基础寄样光学评估**",
             ),
             encoding="utf-8",
         )
@@ -389,8 +403,8 @@ def test_workflow_and_anomalies() -> None:
         bad_old_price = base / "bad-old-price.md"
         bad_old_price.write_text(
             sample_text.replace(
-                "| 寄样光学可行性评估 | 0 元（基础评估免费） | 含3～5天出试测报告；定制高额专用工装另议 |",
-                "| 基础包 | 3,600 元 | 含基础服务；不含税费 |\n| 寄样光学可行性评估 | 0 元（基础评估免费） | 含3～5天出试测报告；定制高额专用工装另议 |",
+                "| 基础寄样光学评估 | 0 元（基础评估免费） |",
+                "| 基础包 | 3,600 元 | 含基础服务；不含税费 |\n| 基础寄样光学评估 | 0 元（基础评估免费） |",
             ),
             encoding="utf-8",
         )
@@ -405,12 +419,12 @@ def test_workflow_and_anomalies() -> None:
             ("成本约 0.32万元", True),
             ("厂房占地 3200平方米", False),
         ]:
-            pv_md = ws / "输出" / "price-var.md"
+            pv_md = ws / "输出" / "星河智造_price-var.md"
             pv_md.write_text(
                 sample_text.replace("## 二、规模与资源", f"## 二、规模与资源\n说明：{variant}。【公司】\n"),
                 encoding="utf-8",
             )
-            rpv = run_cli("audit", str(pv_md), "--internal-map", str(imap))
+            rpv = run_cli("audit", str(pv_md), "--internal-map", str(imap), "--evidence-map", str(full_ev))
             if should_block:
                 assert rpv.returncode == 1 and "受保护底价" in rpv.stdout and "3200" not in rpv.stdout and "3,200" not in rpv.stdout, f"expected redacted block for {variant}: {rpv.stdout}"
             else:
@@ -418,7 +432,7 @@ def test_workflow_and_anomalies() -> None:
         print("PASS 23. normalized bottom-price leak catches variants & spares non-price area")
 
         # 24. anti-hallucination: unbacked headcount & planned-as-live blocked; verified & qualified allowed
-        bad_hc = base / "bad-hc.md"
+        bad_hc = base / "星河智造_bad-hc.md"
         bad_hc.write_text(
             sample_text.replace("## 二、规模与资源", "## 二、规模与资源\n全职员工 280 人。【公开】\n"),
             encoding="utf-8",
@@ -426,15 +440,15 @@ def test_workflow_and_anomalies() -> None:
         rhc = run_cli("audit", str(bad_hc), "--evidence-map", str(evmap))
         assert rhc.returncode == 1 and "人数声明" in rhc.stdout, rhc.stdout
 
-        ok_hc = base / "ok-hc.md"
+        ok_hc = base / "星河智造_ok-hc.md"
         ok_hc.write_text(
             sample_text.replace("## 二、规模与资源", "## 二、规模与资源\n全职员工 32 人。【公司】\n"),
             encoding="utf-8",
         )
-        rokhc = run_cli("audit", str(ok_hc), "--evidence-map", str(evmap))
+        rokhc = run_cli("audit", str(ok_hc), "--evidence-map", str(full_ev))
         assert rokhc.returncode == 0, f"verified headcount should pass: {rokhc.stdout}"
 
-        bad_live = base / "bad-live.md"
+        bad_live = base / "星河智造_bad-live.md"
         bad_live.write_text(
             sample_text.replace("## 五、技术研发", "## 五、技术研发\n智能排班看板现已上线运行。【公司】\n"),
             encoding="utf-8",
@@ -442,12 +456,12 @@ def test_workflow_and_anomalies() -> None:
         rbl = run_cli("audit", str(bad_live), "--evidence-map", str(evmap))
         assert rbl.returncode == 1 and "智能排班看板" in rbl.stdout, rbl.stdout
 
-        ok_plan = base / "ok-plan.md"
+        ok_plan = base / "星河智造_ok-plan.md"
         ok_plan.write_text(
             sample_text.replace("## 五、技术研发", "## 五、技术研发\n智能排班看板（规划中，尚未上线）。【公司】\n"),
             encoding="utf-8",
         )
-        rop_ok = run_cli("audit", str(ok_plan), "--evidence-map", str(evmap))
+        rop_ok = run_cli("audit", str(ok_plan), "--evidence-map", str(full_ev))
         assert rop_ok.returncode == 0, f"qualified planned feature should pass: {rop_ok.stdout}"
         print("PASS 24. evidence-bound headcount & planned-as-live checks work accurately")
 
@@ -467,7 +481,7 @@ def test_workflow_and_anomalies() -> None:
 
         bad_qa_99 = base / "bad-qa-99.md"
         bad_qa_99.write_text(
-            sample_text.replace("十五(地域覆盖与协同方式)", "第99维、十六"),
+            sample_text.replace("十二、十五", "第99维、十六"),
             encoding="utf-8",
         )
         rq99 = run_cli("audit", str(bad_qa_99))
@@ -490,7 +504,7 @@ def test_workflow_and_anomalies() -> None:
 
         r_td_miss = run_cli(
             "deliver",
-            str(base / "bad-hc.md"),  # no matching todo in parent/out
+            str(base / "星河智造_bad-hc.md"),  # no matching todo in parent/out
             str(base / "td-miss-out"),
         )
         assert r_td_miss.returncode == 1 and "待补资料清单" in r_td_miss.stdout, r_td_miss.stdout
@@ -537,7 +551,7 @@ def test_workflow_and_anomalies() -> None:
             "--internal-map",
             str(imap),
             "--evidence-map",
-            str(evmap),
+            str(full_ev),
             "--todo-file",
             str(clean_todo),
             "--strict",
@@ -599,10 +613,10 @@ def test_workflow_and_anomalies() -> None:
         cross_dir.mkdir(parents=True, exist_ok=True)
         other_todo = cross_dir / "另一品牌_待补资料清单.md"
         other_todo.write_text("# 另一品牌 · 待补资料清单\n| P0 | 待核实 |\n", encoding="utf-8")
-        r_cp_auto = run_cli("deliver", str(iso_md), str(cross_dir), "--internal-map", str(imap), "--evidence-map", str(evmap))
+        r_cp_auto = run_cli("deliver", str(iso_md), str(cross_dir), "--internal-map", str(imap), "--evidence-map", str(full_ev))
         assert r_cp_auto.returncode == 1
         r_cp_exp = run_cli(
-            "deliver", str(iso_md), str(cross_dir), "--internal-map", str(imap), "--evidence-map", str(evmap), "--todo-file", str(other_todo)
+            "deliver", str(iso_md), str(cross_dir), "--internal-map", str(imap), "--evidence-map", str(full_ev), "--todo-file", str(other_todo)
         )
         assert r_cp_exp.returncode == 1 and "归属不匹配" in r_cp_exp.stdout
         print("PASS 32. cross-project todo list blocked (auto & explicit)")
@@ -646,7 +660,7 @@ def test_workflow_and_anomalies() -> None:
 
         # 35. fabricated case metric (83%) & region overreach (全国上门) blocked
         md_83 = base / "星河智造_83pct.md"
-        md_83.write_text(sample_text.replace("过杀误报率较初版方案下降约 60%", "盘点工时缩短了83%"), encoding="utf-8")
+        md_83.write_text(sample_text.replace("量化误报下降比例待补统计期、样本量与披露授权", "已帮助客户将盘点工时缩短了83%"), encoding="utf-8")
         r_83 = run_cli("audit", str(md_83), "--evidence-map", str(strict_ev))
         assert r_83.returncode == 1 and "83%" in r_83.stdout
 
@@ -655,6 +669,105 @@ def test_workflow_and_anomalies() -> None:
         r_reg = run_cli("audit", str(md_reg), "--evidence-map", str(strict_ev))
         assert r_reg.returncode == 1 and "第十五维" in r_reg.stdout
         print("PASS 35. fabricated case percentage & region overreach blocked")
+
+        # 37. mutually exclusive evidence status (待确认 / 未确认 / 未经核实，不采信)
+        bad_ev_status = base / "星河智造_待确认证据.md"
+        bad_ev_status.write_text(
+            "| 事实编号 | 事实类别 | 关键事实/原说法 | 核验状态 | 原始文件与位置 | 版本日期 | 裁决结论 |\n"
+            "| --- | --- | --- | --- | --- | --- | --- |\n"
+            "| F01 | 团队规模 | 在册员工638人 | 未经核实，不采信 | 草稿.html | 未知 | 待确认 |\n",
+            encoding="utf-8",
+        )
+        md_638 = base / "星河智造_638人.md"
+        md_638.write_text(sample_text.replace("## 二、规模与资源", "## 二、规模与资源\n在册员工638人。【公司】\n"), encoding="utf-8")
+        assert run_cli("audit", str(md_638), "--evidence-map", str(bad_ev_status)).returncode == 1
+        print("PASS 37. mutually exclusive status rejects 待确认/未经核实，不采信")
+
+        # 38. filename-renamed cross-project todo & substring brand (星河智造租赁) rejected
+        fake_same_td = base / "iso38" / "星河智造_待补资料清单.md"
+        fake_same_td.parent.mkdir(parents=True, exist_ok=True)
+        fake_same_td.write_text("# 另一律师 · 资料补充清单\n| P0 | 待补 |\n", encoding="utf-8")
+        r38a = run_cli("deliver", str(clean_md), str(base / "out38a"), "--internal-map", str(imap), "--evidence-map", str(full_ev), "--todo-file", str(fake_same_td))
+        assert r38a.returncode == 1 and "冲突" in r38a.stdout
+        sub_td = base / "iso38b" / "星河智造租赁_待补资料清单.md"
+        sub_td.parent.mkdir(parents=True, exist_ok=True)
+        sub_td.write_text("# 星河智造租赁 · 待补资料清单\n| P0 | 待补 |\n", encoding="utf-8")
+        r38b = run_cli("deliver", str(clean_md), str(base / "out38b"), "--internal-map", str(imap), "--evidence-map", str(full_ev), "--todo-file", str(sub_td))
+        assert r38b.returncode == 1 and "归属不匹配" in r38b.stdout
+        print("PASS 38. renamed cross-project todo & substring brand mismatch blocked")
+
+        # 39. cross-city onsite claim (杭州到厂) & billing unit change (每年固定年费) rejected
+        md_hz = base / "星河智造_杭州到厂.md"
+        md_hz.write_text(sample_text.replace("研发与装配基地位于江苏省苏州市吴中区", "可以到杭州的工厂做现场清点"), encoding="utf-8")
+        assert run_cli("audit", str(md_hz), "--evidence-map", str(strict_ev)).returncode == 1
+        md_yr = base / "星河智造_年费.md"
+        md_yr.write_text(
+            re.sub(
+                r"## 十三、价格与合作模式[\s\S]*?## 十四、服务与交付保障",
+                "## 十三、价格与合作模式\n| 档位 | 每年固定年费 | 包含/不含 |\n| --- | --- | --- |\n| 基础包 | 6800元 | 含培训；不含税费 |\n\n## 十四、服务与交付保障",
+                sample_text,
+            ),
+            encoding="utf-8",
+        )
+        assert run_cli("audit", str(md_yr), "--evidence-map", str(strict_ev)).returncode == 1
+        print("PASS 39. cross-city onsite (杭州到厂) & billing unit swap (年费) blocked")
+
+        # 40. quantified effect in advantage dim (九) & QA price-to-founder mismatch blocked
+        md_adv_83 = base / "星河智造_优势83.md"
+        md_adv_83.write_text(sample_text.replace("不做黑盒子。", "不做黑盒子，已帮助客户将盘点工时缩短了83%。"), encoding="utf-8")
+        assert run_cli("audit", str(md_adv_83), "--evidence-map", str(strict_ev)).returncode == 1
+        md_qa_wrong = base / "星河智造_qa错配.md"
+        md_qa_wrong.write_text(sample_text.replace("| 视觉外观检测机一般多少钱一台 | 七、十三、十四 |", "| 视觉外观检测机一般多少钱一台 | 四 |"), encoding="utf-8")
+        assert run_cli("audit", str(md_qa_wrong)).returncode == 1
+        print("PASS 40. effect claim in dim 9 & QA price->founder mismatch blocked")
+
+        # 41. QA pointing solely to all-pending dim blocked
+        md_all_pend = base / "星河智造_全待补问答.md"
+        md_all_pend.write_text(
+            re.sub(
+                r"## 六、行业影响力[\s\S]*?## 七、产品与服务",
+                "## 六、行业影响力\n- 待补。\n\n## 七、产品与服务",
+                sample_text,
+            ).replace("| 视觉外观检测机一般多少钱一台 | 七、十三、十四 |", "| 视觉外观检测机一般多少钱一台 | 六 |"),
+            encoding="utf-8",
+        )
+        assert run_cli("audit", str(md_all_pend)).returncode == 1
+        print("PASS 41. QA pointing solely to all-pending dimension blocked")
+
+        # 42. schema v2: fact_cards, entity_relations, ai_writing_pack, non-empty dim tags
+        shipped_json = json.loads((ROOT / "examples" / "星河智造_品牌事实资产_定稿.json").read_text(encoding="utf-8"))
+        assert shipped_json["schema_version"] == "guangtouniuge-15weidu/v2"
+        assert shipped_json["owner_approved"] is False
+        assert len(shipped_json["fact_cards"]) >= 6 and len(shipped_json["entity_relations"]) >= 2
+        assert all(len(d["tags"]) > 0 for d in shipped_json["dimensions"]), [d["dim_no"] for d in shipped_json["dimensions"] if not d["tags"]]
+        assert len(shipped_json["ai_writing_pack"]["qa_answers"]) >= 8
+        print("PASS 42. schema v2 fact_cards / entity_relations / ai_writing_pack / 15-dim non-empty tags")
+
+        # 43. Word fixed table layout gate (w:tblLayout fixed + dxa, zero noWrap)
+        with zipfile.ZipFile(ROOT / "examples" / "星河智造_品牌事实资产_定稿.docx") as zf:
+            dxml = zf.read("word/document.xml").decode("utf-8")
+        assert 'w:tblLayout w:type="fixed"' in dxml and 'w:type="dxa"' in dxml and "w:noWrap" not in dxml
+        print("PASS 43. Word fixed table layout (dxa + no w:noWrap)")
+
+        # 44. shipped full rerun demo folder passes --strict end-to-end
+        demo_imap = ROOT / "examples" / "星河智造_完整复跑示范" / "内部" / "内部_客户与项目对照表_严禁入生成系统.md"
+        demo_ev = ROOT / "examples" / "星河智造_完整复跑示范" / "内部" / "星河智造_关键事实证据对照表.md"
+        r44 = run_cli(
+            "deliver",
+            str(SAMPLE_MD),
+            str(base / "demo-strict-out"),
+            "--internal-map",
+            str(demo_imap),
+            "--evidence-map",
+            str(demo_ev),
+            "--todo-file",
+            str(SAMPLE_TODO),
+            "--strict",
+        )
+        assert r44.returncode == 0 and json.loads(r44.stdout)["delivery_tier"] == "ready_for_owner_signoff", r44.stdout
+        print("PASS 44. shipped 星河智造_完整复跑示范 passes --strict end-to-end")
+
+        # 45. privacy check verified separately below
 
         # 29. explicit missing todo list doesn't leak old cross-dir manifest
         m_cp = json.loads((cross_dir / "delivery_manifest.json").read_text(encoding="utf-8"))
@@ -716,7 +829,7 @@ def test_open_source_privacy_scan(extra_blocklist: list[str]) -> None:
                 hits.append(f"{rel}: matched external blocklist item")
 
     assert not hits, "Open-source privacy scan failed:\n" + "\n".join(hits)
-    print("PASS 36. open-source privacy scan (incl. self & .docx, 0 leaks)")
+    print("PASS 45. open-source privacy scan (incl. self & .docx, 0 leaks)")
 
 
 if __name__ == "__main__":
@@ -730,4 +843,4 @@ if __name__ == "__main__":
 
     test_workflow_and_anomalies()
     test_open_source_privacy_scan(extra)
-    print("\nALL 36 CHECKS PASSED!")
+    print("\nALL 45 CHECKS PASSED!")

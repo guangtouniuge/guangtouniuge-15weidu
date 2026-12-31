@@ -30,7 +30,7 @@ from xml.etree import ElementTree as ET
 
 TOOL_NAME = "guangtouniuge-15weidu"
 TOOL_DISPLAY_NAME = "光头牛哥 · 企业十五维品牌资产提炼助手"
-TOOL_VERSION = "1.3.0"
+TOOL_VERSION = "2.0.0"
 INTERNAL_MAP_FILENAME = "内部_客户与项目对照表_严禁入生成系统.md"
 MANIFEST_FILENAME = "delivery_manifest.json"
 STALE_HISTORY_DIR = ".stale_history"
@@ -117,7 +117,7 @@ NEGATION_PREFIX_PAT = re.compile(
     r"^\s*(?:[-*]\s*)?(?:不写|规则|禁止|严禁|禁用|状态标记|说明|用途|默认不写|脱敏硬规则)[：:]"
 )
 CLAUSE_NEGATION_PAT = re.compile(
-    r"(?:不写|不承诺|明确不承诺|绝不(?:口头)?保证|绝不承诺|严禁|禁止|禁用|"
+    r"(?:不写|不承诺|明确不承诺|绝不(?:口头)?保证|不口头保证|绝不承诺|严禁|禁止|禁用|"
     r"不得(?:写成|保证|承诺|对外)|不可(?:写成|保证|承诺)|不保证|"
     r"无法(?:保证|承诺|确保)|不能(?:保证|承诺|确保)|无权(?:保证|承诺)|"
     r"难以(?:保证|承诺)|不做.{0,4}(?:保证|承诺)|不提供.{0,4}(?:保证|承诺)|"
@@ -167,9 +167,31 @@ HEADCOUNT_PATS = [
 PUBLIC_HEADCOUNT_BASIS_PAT = re.compile(r"社保|年报|工商|公示|司法局|律协|登记|官网团队页|官网公示|公开年报")
 
 UNRELEASED_STATUS_PAT = re.compile(
-    r"规划中|未上线|尚未上线|暂未上线|未正式上线|开发中|内测|申请中|审核中|未获批|未开通|尚未开通|筹备中|已停用|已作废|不予采信|无依据|待补|旧版|停用"
+    r"待补|待确认|未确认|未经核实|未核实|不采信|不予采信|不采用|无依据|"
+    r"规划中|未上线|尚未上线|暂未上线|未正式上线|开发中|内测|"
+    r"申请中|审核中|未获批|未开通|尚未开通|筹备中|"
+    r"已停用|已作废|停用|作废|旧版|禁用|暂无"
 )
-VERIFIED_STATUS_PAT = re.compile(r"已核实|采信|确认|保留|有效")
+VERIFIED_STATUS_PAT = re.compile(
+    r"(?<![未不待无])(?:已核实|已确认|核实通过|采信|采用|确认有效|有效)"
+)
+BILLING_UNIT_YEAR_PAT = re.compile(r"每年|年费|按年|／年|/年")
+BILLING_UNIT_MONTH_PAT = re.compile(r"每月|月费|按月|／月|/月")
+COMMON_CN_LOCATIONS = (
+    "北京", "上海", "天津", "重庆", "广州", "深圳", "杭州", "南京", "苏州", "宁波",
+    "无锡", "常州", "合肥", "郑州", "长沙", "武汉", "成都", "西安", "济南", "青岛",
+    "福州", "厦门", "沈阳", "大连", "哈尔滨", "长春", "太原", "石家庄", "昆明", "贵阳",
+    "南宁", "海口", "兰州", "乌鲁木齐", "银川", "西宁", "拉萨", "呼和浩特", "佛山", "东莞",
+    "珠海", "中山", "温州", "嘉兴", "绍兴", "金华", "台州", "南通", "徐州", "扬州",
+    "镇江", "盐城", "昆山", "惠州", "泉州", "烟台", "潍坊", "南昌", "洛阳", "保定",
+    "江苏", "浙江", "广东", "四川", "湖北", "湖南", "河南", "河北", "山东", "福建",
+    "陕西", "辽宁", "安徽", "江西", "云南", "贵州", "广西", "山西", "吉林", "黑龙江",
+)
+ONSITE_ACTION_PAT = re.compile(r"现场|上门|到场|到厂|驻场")
+REGION_REMOTE_SKIP_PAT = re.compile(r"远程|线上|不含|不提供|暂不|不涉|仅限|限")
+QA_PRICE_TOPIC_PAT = re.compile(r"怎么收费|多少钱|报价|费用|价格|收费标准|年费|收费")
+QA_CERT_TOPIC_PAT = re.compile(r"证书|资质|认证|执照|许可")
+QA_REGION_TOPIC_PAT = re.compile(r"上门|到厂|现场|哪些城市|哪些省份|异地|外地")
 DEPRECATED_PRICE_PAT = re.compile(r"已停用|已作废|旧报价|旧版|历史价|废弃|停用")
 DOC_QUALIFIED_UNRELEASED_PAT = re.compile(
     r"待补|规划中|未上线|尚未上线|暂未上线|未开通|尚未开通|开发中|审核中|申请中|未获批|预计|拟于|暂不|不对外|禁用|不得|获批前|公布前"
@@ -338,38 +360,65 @@ def _resolve_effective_source_text(md_path: Path, source_text: Path | None) -> P
     return _auto_discover_source_text(md_path)
 
 
-def _extract_brand_tokens(md_path: Path, text: str = "") -> list[str]:
-    """提取文件归属品牌标识（文件名去标准后缀 + 首个一级标题首段），用于防止跨项目混用。"""
-    tokens: list[str] = []
-    stem = md_path.stem
-    cleaned_stem = re.sub(
-        r"[_-]?(?:品牌事实资产|品牌事实台账|待补资料清单|资料补充清单|关键事实证据对照表|关键事实证据|证据对照表|定稿|草稿|示范样例|泄露)$",
+def _normalize_brand_key(name: str) -> str:
+    """轻微归一化纯法人/版本修饰词，严禁抹掉‘租赁’、‘科技’等区分不同主体的业务词。"""
+    s = re.sub(r"[\s`*\"'“”‘’()（）]+", "", name or "")
+    s = re.sub(
+        r"(?:品牌事实资产|品牌事实台账|待补资料清单|资料补充清单|关键事实证据对照表|关键事实证据|证据对照表|示范样例|完整版|定稿|草稿|泄露)+$",
+        "",
+        s,
+    )
+    return s.strip(" _-·—–|：:")
+
+
+def _extract_file_brand(path: Path) -> str:
+    stem = path.stem
+    prev = None
+    while prev != stem:
+        prev = stem
+        stem = re.sub(
+            r"[_-]?(?:品牌事实资产|品牌事实台账|待补资料清单|资料补充清单|关键事实证据对照表|关键事实证据|证据对照表|定稿|草稿|示范样例|泄露|个人专业服务示范)$",
+            "",
+            stem,
+        ).strip(" _-")
+    stem = re.sub(
+        r"[_-]?(?:品牌事实资产|品牌事实台账|待补资料清单|资料补充清单|关键事实证据对照表|关键事实证据|证据对照表|定稿|草稿|示范样例|泄露|个人专业服务示范)$",
         "",
         stem,
-    )
-    cleaned_stem = re.sub(
-        r"[_-]?(?:品牌事实资产|品牌事实台账|待补资料清单|资料补充清单|关键事实证据对照表|关键事实证据|证据对照表|定稿|草稿|示范样例|泄露)$",
-        "",
-        cleaned_stem,
     ).strip(" _-")
-    if cleaned_stem and len(cleaned_stem) >= 2:
-        tokens.append(cleaned_stem)
+    if "_" in stem:
+        first_part = stem.split("_", 1)[0].strip()
+        if len(first_part) >= 2:
+            stem = first_part
+    return _normalize_brand_key(stem)
 
-    if text:
-        for ln in text.splitlines()[:15]:
-            s = ln.strip()
-            if s.startswith("# "):
-                h = s[2:].strip()
-                first_seg = re.split(r"[·—–\-|：:]", h)[0].strip()
-                first_seg = re.sub(
-                    r"(?:品牌事实资产|品牌事实台账|待补资料清单|资料补充清单|关键事实证据对照表|关键事实证据).*$",
-                    "",
-                    first_seg,
-                ).strip(" _-·")
-                if first_seg and len(first_seg) >= 2:
-                    tokens.append(first_seg)
-                break
-    return list(dict.fromkeys(tokens))
+
+def _extract_title_brand(text: str) -> str:
+    if not text:
+        return ""
+    for ln in text.splitlines()[:15]:
+        s = ln.strip()
+        if s.startswith("# "):
+            h = s[2:].strip()
+            first_seg = re.split(r"[·—–\-|：:]", h)[0].strip()
+            return _normalize_brand_key(first_seg)
+    return ""
+
+
+def _extract_brand_tokens(md_path: Path, text: str = "") -> list[str]:
+    """返回精确主体名列表（文件前缀 + 一级标题首段，不做模糊子串扩展）。"""
+    out: list[str] = []
+    fb = _extract_file_brand(md_path)
+    tb = _extract_title_brand(text)
+    for tok in (fb, tb):
+        if tok and len(tok) >= 2 and tok not in out:
+            out.append(tok)
+    return out
+
+
+def _extract_declared_project_id(text: str) -> str:
+    m = re.search(r"(?m)^\s*(?:>\s*)?(?:project_id|项目编号)[:：]\s*([A-Za-z0-9._-]+)", text or "")
+    return m.group(1).strip() if m else ""
 
 
 def _check_project_ownership(
@@ -377,25 +426,41 @@ def _check_project_ownership(
     target_text: str,
     owner_tokens: list[str],
     role_label: str,
+    *,
+    owner_project_id: str = "",
 ) -> str | None:
-    """校验配套文件（待补清单/证据对照表）是否明确归属于另一个不同品牌；冲突时返回错误说明。"""
+    """双重精确归属校验：1) 附件自身文件名与标题须一致；2) 须与当前主体精确相等（禁止子串误判）；3) 可选 project_id 校验。"""
+    if owner_project_id:
+        tgt_pid = _extract_declared_project_id(target_text)
+        if tgt_pid and tgt_pid != owner_project_id:
+            return (
+                f"{role_label}项目编号不匹配：当前项目为「{owner_project_id}」，"
+                f"但文件「{target_path.name}」声明为「{tgt_pid}」，已禁止跨项目混用"
+            )
     if not owner_tokens:
         return None
-    target_tokens = _extract_brand_tokens(target_path, target_text)
-    if not target_tokens:
+
+    file_brand = _extract_file_brand(target_path)
+    title_brand = _extract_title_brand(target_text)
+
+    # 规则 A：目标文件自身表里不一致（如改名为本品牌，但正文标题仍是另一品牌）
+    if file_brand and title_brand and file_brand != title_brand:
+        return (
+            f"{role_label}文件名与正文标题冲突：文件名归属「{file_brand}」，"
+            f"但正文标题归属「{title_brand}」（文件：{target_path.name}），已阻断混用风险"
+        )
+
+    # 规则 B：精确匹配，彻底禁止 `ot in tt or tt in ot` 子串包含误判（如 澄屿量具 vs 澄屿量具租赁）
+    owner_set = set(owner_tokens)
+    target_keys = [k for k in (file_brand, title_brand) if k]
+    if not target_keys:
         return None
-    # 任意双向包含匹配即视为同项目
-    for ot in owner_tokens:
-        for tt in target_tokens:
-            if ot == tt or ot in tt or tt in ot:
-                return None
-    # 若 target 正文首部提到当前品牌名，也视为匹配
-    head_preview = "\n".join(target_text.splitlines()[:8])
-    if any(ot in head_preview for ot in owner_tokens):
+    if all(k in owner_set for k in target_keys):
         return None
+    mismatch_name = next((k for k in target_keys if k not in owner_set), target_keys[0])
     return (
         f"{role_label}归属不匹配：当前项目为「{owner_tokens[0]}」，"
-        f"但文件「{target_path.name}」归属「{target_tokens[0]}」，已禁止跨项目混用"
+        f"但文件「{target_path.name}」归属「{mismatch_name}」，已禁止跨项目混用"
     )
 
 
@@ -435,20 +500,40 @@ def _auto_discover_todo_file(md_path: Path, out_dir: Path | None = None) -> Path
     return None
 
 
+def _load_workspace_project_id(md_path: Path, md_text: str = "") -> str:
+    declared = _extract_declared_project_id(md_text)
+    if declared:
+        return declared
+    for cand in (md_path.resolve().parent / "project.json", md_path.resolve().parent.parent / "内部" / "project.json"):
+        if cand.exists() and cand.is_file():
+            try:
+                obj = json.loads(cand.read_text(encoding="utf-8"))
+                if obj.get("project_id"):
+                    return str(obj["project_id"]).strip()
+            except Exception:
+                pass
+    return ""
+
+
 def cmd_init(target: Path) -> dict:
     for sub in ("资料", "内部", "输出"):
         (target / sub).mkdir(parents=True, exist_ok=True)
     meta_path = target / "内部" / "project.json"
     if not meta_path.exists():
+        pid = "PRJ-" + hashlib.sha1(f"{target.resolve()}-{dt.datetime.now().isoformat()}".encode("utf-8")).hexdigest()[:10]
         meta = {
+            "project_id": pid,
             "workflow": TOOL_NAME,
             "display_name": TOOL_DISPLAY_NAME,
             "version": TOOL_VERSION,
             "created_at": dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
             "status": "initialized",
         }
-        meta_path.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+        meta_path.write_text(json.dumps(meta, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+    else:
+        pid = json.loads(meta_path.read_text(encoding="utf-8")).get("project_id", "")
     return {
+        "project_id": pid,
         "workflow": TOOL_NAME,
         "version": TOOL_VERSION,
         "created": str(target.resolve()),
@@ -836,14 +921,15 @@ def _parse_evidence_map(ev_path: Path) -> list[dict]:
     entries: list[dict] = []
     for tb in tables:
         headers = tb["headers"]
+        id_col_ev = next((i for i, h in enumerate(headers) if "编号" in h or h.upper() == "ID"), -1)
         cat_col = next((i for i, h in enumerate(headers) if "类别" in h or "类型" in h or "维度" in h), -1)
         fact_col = next(
             (
                 i
                 for i, h in enumerate(headers)
-                if i != cat_col and any(k in h for k in ("关键事实", "原说法", "关键项", "事实", "项目", "内容"))
+                if i not in (cat_col, id_col_ev) and any(k in h for k in ("关键事实", "原说法", "关键项", "事实", "项目", "内容"))
             ),
-            0 if cat_col != 0 else (1 if len(headers) > 1 else 0),
+            next((i for i in range(len(headers)) if i not in (cat_col, id_col_ev)), 0),
         )
         status_col = next((i for i, h in enumerate(headers) if "状态" in h), -1)
         src_col = next(
@@ -867,6 +953,9 @@ def _parse_evidence_map(ev_path: Path) -> list[dict]:
             decision = vals[dec_col].strip() if 0 <= dec_col < len(vals) else ""
             combined_status = f"{status} {decision}".strip()
             has_source = bool(source and source not in ("-", "—", "无", "暂无", "待补", "缺失"))
+            is_unrel = bool(UNRELEASED_STATUS_PAT.search(combined_status))
+            # 状态严格互斥：只要含待确认/未确认/未经核实/不采信/不采用等否定词，绝不判为已核实
+            is_ver = (not is_unrel) and bool(VERIFIED_STATUS_PAT.search(combined_status)) and has_source
             entries.append(
                 {
                     "category": category,
@@ -875,8 +964,8 @@ def _parse_evidence_map(ev_path: Path) -> list[dict]:
                     "source": source,
                     "date": date_s,
                     "decision": decision,
-                    "is_verified": bool(VERIFIED_STATUS_PAT.search(combined_status)) and has_source,
-                    "is_unreleased_or_invalid": bool(UNRELEASED_STATUS_PAT.search(combined_status)),
+                    "is_verified": is_ver,
+                    "is_unreleased_or_invalid": is_unrel,
                     "is_deprecated_price": bool(DEPRECATED_PRICE_PAT.search(combined_status)),
                     "is_headcount_evidence": bool(
                         HEADCOUNT_CATEGORY_PAT.search(category)
@@ -1319,7 +1408,13 @@ def cmd_audit(
             errors.append(f"指定的关键事实证据对照表不存在：{effective_ev}")
         else:
             ev_text = effective_ev.read_text(encoding="utf-8-sig", errors="replace")
-            ev_owner_err = _check_project_ownership(effective_ev, ev_text, owner_tokens, "关键事实证据对照表")
+            ev_owner_err = _check_project_ownership(
+                effective_ev,
+                ev_text,
+                owner_tokens,
+                "关键事实证据对照表",
+                owner_project_id=_load_workspace_project_id(md_path, content),
+            )
             if ev_owner_err:
                 errors.append(ev_owner_err)
             evidence_entries = _parse_evidence_map(effective_ev)
@@ -1338,7 +1433,7 @@ def cmd_audit(
             if evidence_verification == "unverified_no_evidence_map":
                 evidence_verification = "source_text_unverified"
 
-    # 5. 第十三维报价边界 + 全篇跨章节报价冲突 + 证据表报价正向核验
+    # 5. 第十三维报价边界 + 全篇跨章节报价冲突 + 证据表报价金额/缺失/计价单位全闭环核验
     occ13 = dim_occurrences["十三"]
     if len(occ13) == 1:
         b13 = occ13[0][2]
@@ -1349,35 +1444,51 @@ def cmd_audit(
             if not EXCLUDE_BOUNDARY_PAT.search(text13):
                 errors.append("第十三维已写入报价金额，但缺少「不含/不包含/另计/另议」边界说明")
 
-        # 若证据表登记了至少 1 条已核实报价，则第 13 维所有具体收费金额必须命中已核实集合（防止 6800 改为无依据 9800）
-        verified_price_yuan = {
-            y
-            for ev in evidence_entries
-            if ev["is_verified"] and ev["is_price_evidence"]
-            for pm in _extract_price_mentions(ev["fact"])
-            for y in pm["flat"]
-            if y > 0
-        }
-        if verified_price_yuan:
+        if evidence_entries:
+            verified_price_entries = [ev for ev in evidence_entries if ev["is_verified"] and ev["is_price_evidence"]]
+            verified_price_yuan = {
+                y
+                for ev in verified_price_entries
+                for pm in _extract_price_mentions(ev["fact"])
+                for y in pm["flat"]
+                if y > 0
+            }
+            ev_has_year = any(BILLING_UNIT_YEAR_PAT.search(ev["fact"] + " " + ev["decision"]) for ev in verified_price_entries)
+            ev_has_month = any(BILLING_UNIT_MONTH_PAT.search(ev["fact"] + " " + ev["decision"]) for ev in verified_price_entries)
+
             for offset, raw in enumerate(b13, 1):
                 s = raw.strip()
                 if not s or NEGATION_PREFIX_PAT.match(s) or HISTORICAL_PRICE_SKIP_PAT.search(s):
                     continue
                 lineno = occ13[0][1] + offset
-                for pm in _extract_price_mentions(s):
+                mentions = _extract_price_mentions(s)
+                for pm in mentions:
                     for y in pm["flat"]:
                         if y <= 0:
                             continue
-                        if not any(abs(y - vy) < 1e-4 for vy in verified_price_yuan):
+                        if not verified_price_yuan:
+                            errors.append(
+                                f"第 {lineno} 行（第十三维）报价金额「{pm['raw']}」缺少已核实报价依据（证据表无有效价格记录），请补证或标「待补」"
+                            )
+                        elif not any(abs(y - vy) < 1e-4 for vy in verified_price_yuan):
                             errors.append(
                                 f"第 {lineno} 行（第十三维）报价金额「{pm['raw']}」未在关键事实证据对照表找到已核实依据，请补证或标「待补」"
                             )
+                # 计价周期一致性：防止“每项目6800元”被偷换成“每年固定年费6800元”
+                if verified_price_yuan and BILLING_UNIT_YEAR_PAT.search(s) and not ev_has_year:
+                    errors.append(
+                        f"第 {lineno} 行（第十三维）使用了年费/按年计价口径，但证据表已核实报价不含按年计费依据"
+                    )
+                if verified_price_yuan and BILLING_UNIT_MONTH_PAT.search(s) and not ev_has_month:
+                    errors.append(
+                        f"第 {lineno} 行（第十三维）使用了月费/按月计价口径，但证据表已核实报价不含按月计费依据"
+                    )
 
     price_errors, price_warnings = _audit_cross_section_pricing(dim_occurrences, evidence_entries)
     errors.extend(price_errors)
     warnings.extend(price_warnings)
 
-    # 6. 问题 → 资产调用表（去重 + 维度合法性 + ≥8 条有效映射）
+    # 6. 问题 → 资产调用表（去重 + 维度合法性 + 全待补硬拦 + 主题语义匹配 + ≥8 条有效映射）
     qa_count = 0
     qa_duplicates = 0
     if qa_section is None:
@@ -1417,9 +1528,23 @@ def cmd_audit(
                 if not valid_dims:
                     errors.append(f"「## 问题 → 资产调用表」未包含合法维度编号（一～十五）：{q_text[:40]}")
                 elif all(d in all_pending_dims for d in valid_dims):
-                    warnings.append(
-                        f"问题「{q_text[:30]}」仅指向全待补维度（{'、'.join(INT_TO_CN_NUM[d] for d in valid_dims)}），待补项不可单独作为推荐证据"
+                    errors.append(
+                        f"「## 问题 → 资产调用表」问题「{q_text[:30]}」仅指向全待补维度（{'、'.join(INT_TO_CN_NUM[d] for d in valid_dims)}），不可作为推荐回答依据"
                     )
+                else:
+                    # 强主题维度相关性检查（如收费问题必须关联第十三或第七维）
+                    if QA_PRICE_TOPIC_PAT.search(q_text) and not ({13, 7} & set(valid_dims)):
+                        errors.append(
+                            f"「## 问题 → 资产调用表」收费/价格问题「{q_text[:30]}」未关联价格或产品维度（十三/七），当前映射：{ref_text[:20]}"
+                        )
+                    if QA_CERT_TOPIC_PAT.search(q_text) and 3 not in valid_dims:
+                        errors.append(
+                            f"「## 问题 → 资产调用表」资质/认证问题「{q_text[:30]}」未关联资质荣誉维度（三），当前映射：{ref_text[:20]}"
+                        )
+                    if QA_REGION_TOPIC_PAT.search(q_text) and not ({15, 12} & set(valid_dims)):
+                        errors.append(
+                            f"「## 问题 → 资产调用表」地域/上门问题「{q_text[:30]}」未关联地域覆盖或适用边界维度（十五/十二），当前映射：{ref_text[:20]}"
+                        )
 
                 seen_norms.append(q_norm)
                 seen_ngrams.append(_char_ngrams(q_norm, 3))
@@ -1484,14 +1609,14 @@ def cmd_audit(
                                 f"第 {lineno} 行（第{num}维）人数声明「{raw_seg}」缺少证据对照表或公开核验依据（如社保/年报/工商公示），请补证或改标「待补」"
                             )
 
-    # 8b. 案例/实际成果量化效果正向核验（防止虚构“工时缩短 83%”等无依据成效）
+    # 8b. 全篇 15 维统一量化效果正向核验（不再局限于第 10/11 维，放哪一维均用同一依据）
     if evidence_entries:
         verified_effect_texts = [
             ev["fact"].replace(" ", "").replace("％", "%")
             for ev in evidence_entries
             if ev["is_verified"] and (ev["is_case_evidence"] or "%" in ev["fact"] or "％" in ev["fact"] or "倍" in ev["fact"])
         ]
-        for num in ("十", "十一"):
+        for num, _ in REQUIRED_DIMENSIONS:
             occ = dim_occurrences.get(num, [])
             if len(occ) != 1:
                 continue
@@ -1511,25 +1636,45 @@ def cmd_audit(
                                 f"第 {lineno} 行（第{num}维）量化效果声明「{em.group(0).strip()}」未在关键事实证据对照表找到已核实依据，请补证或改写为待补"
                             )
 
-        # 8c. 现场服务地域防越界（若证据表写明“仅限某地现场”，禁止第 15 维宣称全国上门/全国现场服务）
-        has_local_only_region = any(
-            ev["is_verified"] and ev["is_region_evidence"] and re.search(r"仅限.{1,10}(?:现场|上门)", ev["fact"])
-            for ev in evidence_entries
-        )
-        if has_local_only_region and len(dim_occurrences.get("十五", [])) == 1:
-            occ15 = dim_occurrences["十五"][0]
-            for offset, raw in enumerate(occ15[2], 1):
-                s = raw.strip()
-                if not s or NEGATION_PREFIX_PAT.match(s):
+        # 8c. 现场服务地域精确防越界（同时拦截全国变体与非授权城市上门，如苏州限→杭州到厂）
+        allowed_onsite_cities: set[str] = set()
+        has_local_only_region = False
+        for ev in evidence_entries:
+            if not (ev["is_verified"] and ev["is_region_evidence"]):
+                continue
+            m_lim = re.search(r"仅限([^，,。；;]{1,12}?)(?:现场|上门|到场|到厂)", ev["fact"])
+            if m_lim:
+                has_local_only_region = True
+                for loc in COMMON_CN_LOCATIONS:
+                    if loc in m_lim.group(1):
+                        allowed_onsite_cities.add(loc)
+        if has_local_only_region:
+            for num in ("十五", "十二", "七", "九", "十四"):
+                occ_r = dim_occurrences.get(num, [])
+                if len(occ_r) != 1:
                     continue
-                lineno = occ15[1] + offset
-                for clause in _split_clauses(s):
-                    if CLAUSE_NEGATION_PAT.search(clause) or "不" in clause[:6]:
+                for offset, raw in enumerate(occ_r[0][2], 1):
+                    s = raw.strip()
+                    if not s or NEGATION_PREFIX_PAT.match(s):
                         continue
-                    if REGION_OVERREACH_PAT.search(clause):
-                        errors.append(
-                            f"第 {lineno} 行（第十五维）与证据表「仅限本地现场」范围冲突：{clause[:60]}"
-                        )
+                    lineno = occ_r[0][1] + offset
+                    for clause in _split_clauses(s):
+                        if CLAUSE_NEGATION_PAT.search(clause) or not ONSITE_ACTION_PAT.search(clause):
+                            continue
+                        if re.search(r"不(?:提供|支持|包含|做|接受)?[^，,。]{0,6}(?:现场|上门|到场|到厂)|仅限|远程", clause):
+                            continue
+                        if re.search(r"全国[^。\n，,；;|]{0,8}(?:现场|上门|到场|到厂|驻场)", clause):
+                            errors.append(
+                                f"第 {lineno} 行（第{num}维）与证据表「仅限本地现场」范围冲突：{clause[:60]}"
+                            )
+                            continue
+                        if allowed_onsite_cities:
+                            for loc in COMMON_CN_LOCATIONS:
+                                if loc in clause and loc not in allowed_onsite_cities:
+                                    errors.append(
+                                        f"第 {lineno} 行（第{num}维）声称「{loc}」可现场/到厂服务，超出证据表限定的现场范围（{'/'.join(sorted(allowed_onsite_cities))}）"
+                                    )
+                                    break
 
     # 9. 规划中/未上线/审核中状态防越界校验
     unreleased_anchors = _extract_unreleased_anchors(evidence_entries, source_text_content)
@@ -1722,6 +1867,8 @@ def _build_json_payload(
     dim_map = {num: (idx + 1, name) for idx, (num, name) in enumerate(REQUIRED_DIMENSIONS)}
     dimensions: list[dict] = []
     qa_routing: list[dict] = []
+    fact_cards: list[dict] = []
+    entity_relations: list[dict] = []
     forbidden_terms = _extract_doc_forbidden_terms(lines)
 
     for heading, _, body_lines in sections:
@@ -1737,7 +1884,8 @@ def _build_json_payload(
                 for x in body_lines
                 if re.match(r"^\s*(?:[-*]|\d+\.)\s+", x)
             ]
-            tags = sorted(set(re.findall(r"【(公开|公司|口述|内部)】", raw_text)))
+            # 同步扫描 heading + 正文，防止第十三维标题上的【公司】标签遗漏
+            tags = sorted(set(re.findall(r"【(公开|公司|口述|内部)】", f"{heading}\n{raw_text}")))
             dimensions.append(
                 {
                     "dim_no": dim_no,
@@ -1751,13 +1899,51 @@ def _build_json_payload(
                     "raw_markdown": raw_text,
                 }
             )
+        elif re.match(r"^主体识别与关系", heading):
+            for tb in _parse_markdown_tables(body_lines):
+                for r in tb["rows"]:
+                    vals = [str(v).strip() for v in r.values()]
+                    if len(vals) >= 2 and vals[0]:
+                        entity_relations.append(
+                            {
+                                "entity": vals[0],
+                                "entity_type": vals[1] if len(vals) > 1 else "",
+                                "relation": vals[2] if len(vals) > 2 else "",
+                                "boundary": vals[3] if len(vals) > 3 else "",
+                            }
+                        )
+        elif re.match(r"^可复用事实卡", heading):
+            for tb in _parse_markdown_tables(body_lines):
+                for r in tb["rows"]:
+                    vals = [str(v).strip() for v in r.values()]
+                    if len(vals) >= 2 and re.match(r"^F\d+", vals[0]):
+                        fact_cards.append(
+                            {
+                                "fact_id": vals[0],
+                                "content": vals[1],
+                                "source_tier": vals[2] if len(vals) > 2 else "",
+                                "boundary": vals[3] if len(vals) > 3 else "",
+                                "review_cadence": vals[4] if len(vals) > 4 else "变更即复核",
+                            }
+                        )
         elif re.match(r"^问题\s*(?:→|->|到)\s*资产调用表", heading):
             tables = _parse_markdown_tables(body_lines)
             for tb in tables:
+                headers = tb["headers"]
+                ans_col = next((i for i, h in enumerate(headers) if "回答" in h or "答复" in h), -1)
+                fid_col = next((i for i, h in enumerate(headers) if "事实编号" in h or "事实ID" in h.upper()), -1)
+                src_col = next((i for i, h in enumerate(headers) if "来源" in h), -1)
                 for r in tb["rows"]:
-                    vals = list(r.values())
-                    if len(vals) >= 2 and vals[0].strip() and vals[1].strip():
-                        qa_routing.append({"question": vals[0].strip(), "dimensions": vals[1].strip()})
+                    vals = [str(v).strip() for v in r.values()]
+                    if len(vals) >= 2 and vals[0] and vals[1]:
+                        item = {"question": vals[0], "dimensions": vals[1]}
+                        if 0 <= ans_col < len(vals) and vals[ans_col]:
+                            item["answer"] = vals[ans_col]
+                        if 0 <= fid_col < len(vals) and vals[fid_col]:
+                            item["fact_ids"] = re.findall(r"F\d+", vals[fid_col])
+                        if 0 <= src_col < len(vals) and vals[src_col]:
+                            item["question_source"] = vals[src_col]
+                        qa_routing.append(item)
 
     privacy_verified = audit_summary.get("privacy_verification") == "verified_with_internal_map"
     if delivery_tier is None:
@@ -1775,8 +1961,28 @@ def _build_json_payload(
             external_release_ready = state["external_release_ready"]
 
     is_draft = bool(force_draft if force_draft is not None else (allow_draft and not audit_summary["passed"]))
+    approved_facts = (
+        [fc for fc in fact_cards if "待补" not in fc.get("source_tier", "")]
+        if fact_cards
+        else [
+            {"dim_no": d["dim_no"], "name": d["name"], "tags": d["tags"]}
+            for d in dimensions
+            if d["tags"] and not d["has_pending"]
+        ]
+    )
+    pending_gaps = [d["heading"] for d in dimensions if d["has_pending"]]
+    ai_writing_pack = {
+        "brand_identity": brand_title,
+        "entities": entity_relations,
+        "approved_facts": approved_facts,
+        "qa_answers": [q for q in qa_routing if q.get("answer") or q.get("fact_ids")],
+        "prohibited_terms": forbidden_terms,
+        "pending_gaps": pending_gaps,
+        "owner_signoff_required": True,
+        "owner_approved": False,
+    }
     return {
-        "schema_version": f"{TOOL_NAME}/v1",
+        "schema_version": f"{TOOL_NAME}/v2",
         "tool_version": TOOL_VERSION,
         "generated_by": TOOL_NAME,
         "generated_at": dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
@@ -1785,10 +1991,14 @@ def _build_json_payload(
         "draft": is_draft,
         "delivery_tier": delivery_tier,
         "external_release_ready": bool(external_release_ready),
+        "owner_approved": False,
         "dimensions_count": len(dimensions),
+        "entity_relations": entity_relations,
+        "fact_cards": fact_cards,
         "dimensions": dimensions,
         "qa_routing": qa_routing,
         "forbidden_terms": forbidden_terms,
+        "ai_writing_pack": ai_writing_pack,
         "audit": {
             "passed": audit_summary["passed"],
             "privacy_verification": audit_summary.get("privacy_verification", "unverified_no_internal_map"),
@@ -1922,16 +2132,44 @@ def cmd_export_docx(
             else:
                 set_font(p.add_run(tok), size_pt, False, base_color)
 
+    def _soft_wrap_long_tokens(text: str) -> str:
+        # 对 >= 45 字符无空格 URL/英文串插入零宽换行点，防止撑破 Word 固定表宽
+        def _brk(m: re.Match) -> str:
+            tok = m.group(0)
+            return "\u200b".join(tok[k : k + 30] for k in range(0, len(tok), 30))
+        return re.sub(r"[A-Za-z0-9_./:?=&%-]{45,}", _brk, text)
+
+    def _apply_fixed_table_layout(tbl, col_widths_cm: list[float]) -> None:
+        total_dxa = sum(int(round(w * 566.929)) for w in col_widths_cm)
+        tblPr = tbl._tbl.tblPr
+        tblPr.append(parse_xml(f'<w:tblW {nsdecls("w")} w:w="{total_dxa}" w:type="dxa"/>'))
+        tblPr.append(parse_xml(f'<w:tblLayout {nsdecls("w")} w:type="fixed"/>'))
+        # 写入精确 tblGrid 保证 Word / WPS / LibreOffice 均按固定列宽渲染
+        old_grid = tbl._tbl.find(qn("w:tblGrid"))
+        if old_grid is not None:
+            tbl._tbl.remove(old_grid)
+        grid = OxmlElement("w:tblGrid")
+        for w in col_widths_cm:
+            gc = OxmlElement("w:gridCol")
+            gc.set(qn("w:w"), str(int(round(w * 566.929))))
+            grid.append(gc)
+        tblPr.addnext(grid)
+
     def style_cell(cell, bg: str, width_cm: float, pad_v: int = 85) -> None:
-        cell.width = Cm(width_cm)
-        cell._tc.get_or_add_tcPr().append(parse_xml(f'<w:shd {nsdecls("w")} w:fill="{bg}"/>'))
+        width_dxa = int(round(width_cm * 566.929))
+        tcPr = cell._tc.get_or_add_tcPr()
+        old_w = tcPr.find(qn("w:tcW"))
+        if old_w is not None:
+            tcPr.remove(old_w)
+        tcPr.append(parse_xml(f'<w:tcW {nsdecls("w")} w:w="{width_dxa}" w:type="dxa"/>'))
+        tcPr.append(parse_xml(f'<w:shd {nsdecls("w")} w:fill="{bg}"/>'))
         tc_mar = OxmlElement("w:tcMar")
         for side, w in (("top", pad_v), ("bottom", pad_v), ("left", 110), ("right", 110)):
             node = OxmlElement(f"w:{side}")
             node.set(qn("w:w"), str(w))
             node.set(qn("w:type"), "dxa")
             tc_mar.append(node)
-        cell._tc.get_or_add_tcPr().append(tc_mar)
+        tcPr.append(tc_mar)
 
     doc = docx.Document()
     for sec in doc.sections:
@@ -2002,6 +2240,7 @@ def cmd_export_docx(
             )
             tbl = doc.add_table(rows=1 + len(rows), cols=ncols)
             tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
+            _apply_fixed_table_layout(tbl, widths)
             tbl._tbl.tblPr.append(
                 parse_xml(
                     f'<w:tblBorders {nsdecls("w")}>'
@@ -2016,7 +2255,7 @@ def cmd_export_docx(
                 c = tbl.rows[0].cells[idx]
                 c.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
                 style_cell(c, "16335B", widths[idx], 95)
-                set_font(c.paragraphs[0].add_run(h), 9.5, True, RGBColor(0xFF, 0xFF, 0xFF))
+                set_font(c.paragraphs[0].add_run(_soft_wrap_long_tokens(h)), 9.5, True, RGBColor(0xFF, 0xFF, 0xFF))
             for ridx, rvals in enumerate(rows):
                 for cidx in range(ncols):
                     c = tbl.rows[ridx + 1].cells[cidx]
@@ -2024,7 +2263,7 @@ def cmd_export_docx(
                     style_cell(c, "F8FAFC" if ridx % 2 else "FFFFFF", widths[cidx], 80)
                     p = c.paragraphs[0]
                     p.paragraph_format.line_spacing = 1.3
-                    add_inline(p, rvals[cidx] if cidx < len(rvals) else "", 9.2, DARK)
+                    add_inline(p, _soft_wrap_long_tokens(rvals[cidx] if cidx < len(rvals) else ""), 9.2, DARK)
             doc.add_paragraph().paragraph_format.space_after = Pt(3)
             continue
         elif in_forbidden or re.match(r"^-\s*(?:不写|禁止|规则)[：:]", s):
@@ -2145,7 +2384,13 @@ def cmd_deliver(
             block_reasons.append("缺少配套且归属当前项目的《待补资料清单.md》（禁止混用其他项目清单）")
     else:
         todo_text = effective_todo.read_text(encoding="utf-8-sig", errors="replace")
-        owner_err = _check_project_ownership(effective_todo, todo_text, owner_tokens, "待补资料清单")
+        owner_err = _check_project_ownership(
+            effective_todo,
+            todo_text,
+            owner_tokens,
+            "待补资料清单",
+            owner_project_id=_load_workspace_project_id(md_path, md_text),
+        )
         if owner_err:
             block_reasons.append(owner_err)
         elif not _has_substantive_todo_content(todo_text):
